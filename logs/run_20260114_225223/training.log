@@ -1,0 +1,61 @@
+[2026-01-14 22:52:23] ============================================================
+[2026-01-14 22:52:23] Street Fighter 6 Option-based RL Training
+[2026-01-14 22:52:23] ============================================================
+[2026-01-14 22:52:23] Initializing environment...
+[2026-01-14 22:52:23] Initializing PPO agent...
+[2026-01-14 22:52:23] Training configuration:
+[2026-01-14 22:52:23]   Episodes: 1000
+[2026-01-14 22:52:23]   Max steps per episode: 1800
+[2026-01-14 22:52:23]   Action space: 16 options
+[2026-01-14 22:52:23]   State space: 26 dimensions
+[2026-01-14 22:52:23]   Device: cpu
+[2026-01-14 22:52:23]   Update frequency: every 10 episodes
+[2026-01-14 22:52:23]   Save frequency: every 100 episodes
+[2026-01-14 22:52:23] 
+[2026-01-14 22:52:23] Available Options:
+[2026-01-14 22:52:23]    0: WalkForward
+[2026-01-14 22:52:23]    1: WalkBackward
+[2026-01-14 22:52:23]    2: JumpForward
+[2026-01-14 22:52:23]    3: CrouchBlock
+[2026-01-14 22:52:23]    4: DoNothing
+[2026-01-14 22:52:23]    5: LightPunch
+[2026-01-14 22:52:23]    6: MediumPunch
+[2026-01-14 22:52:23]    7: HeavyPunch
+[2026-01-14 22:52:23]    8: DriveImpact
+[2026-01-14 22:52:23]    9: Throw
+[2026-01-14 22:52:23]   10: HondaLightCombo
+[2026-01-14 22:52:23]   11: HondaMediumCombo
+[2026-01-14 22:52:23]   12: HondaHeavyCombo
+[2026-01-14 22:52:23]   13: Honda236L
+[2026-01-14 22:52:23]   14: Honda236M
+[2026-01-14 22:52:23]   15: Honda46M
+[2026-01-14 22:52:23] 
+[2026-01-14 22:52:24] 
+============================================================
+[2026-01-14 22:52:24] Episode 1/1000
+[2026-01-14 22:52:24] ============================================================
+[2026-01-14 22:52:26] 
+
+!!! Training error: 'SF6Controller' object has no attribute 'do_236' !!!
+[2026-01-14 22:52:26] Traceback (most recent call last):
+  File "C:\Users\incisors\Desktop\ai\StreetFighter6-AI\train.py", line 212, in train
+    next_state, reward, done, info = env.step(action)
+                                     ^^^^^^^^^^^^^^^^
+  File "C:\Users\incisors\Desktop\ai\StreetFighter6-AI\rl_environment.py", line 377, in step
+    option_done, terminated = self.option_manager.execute_current_option(
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\incisors\Desktop\ai\StreetFighter6-AI\rl_options.py", line 623, in execute_current_option
+    is_done = self.current_option.execute_step(controller, state)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\incisors\Desktop\ai\StreetFighter6-AI\rl_options.py", line 413, in execute_step
+    controller.do_236(self.strength + 'K')
+    ^^^^^^^^^^^^^^^^^
+AttributeError: 'SF6Controller' object has no attribute 'do_236'
+
+[2026-01-14 22:52:26] 
+Final model saved: models\model_final.pth
+[2026-01-14 22:52:26] Metrics saved: logs\run_20260114_225223\metrics.json
+[2026-01-14 22:52:26] 
+============================================================
+[2026-01-14 22:52:26] Training completed!
+[2026-01-14 22:52:26] ============================================================

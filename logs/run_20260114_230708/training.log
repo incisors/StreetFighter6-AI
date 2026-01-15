@@ -1,0 +1,148 @@
+[2026-01-14 23:07:08] ============================================================
+[2026-01-14 23:07:08] Street Fighter 6 Option-based RL Training
+[2026-01-14 23:07:08] ============================================================
+[2026-01-14 23:07:08] Initializing environment...
+[2026-01-14 23:07:08] Initializing PPO agent...
+[2026-01-14 23:07:08] Training configuration:
+[2026-01-14 23:07:08]   Episodes: 1000
+[2026-01-14 23:07:08]   Max steps per episode: 1800
+[2026-01-14 23:07:08]   Action space: 16 options
+[2026-01-14 23:07:08]   State space: 26 dimensions
+[2026-01-14 23:07:08]   Device: cpu
+[2026-01-14 23:07:08]   Update frequency: every 10 episodes
+[2026-01-14 23:07:08]   Save frequency: every 100 episodes
+[2026-01-14 23:07:08] 
+[2026-01-14 23:07:08] Available Options:
+[2026-01-14 23:07:08]    0: WalkForward
+[2026-01-14 23:07:08]    1: WalkBackward
+[2026-01-14 23:07:08]    2: JumpForward
+[2026-01-14 23:07:08]    3: CrouchBlock
+[2026-01-14 23:07:08]    4: DoNothing
+[2026-01-14 23:07:08]    5: LightPunch
+[2026-01-14 23:07:08]    6: MediumPunch
+[2026-01-14 23:07:08]    7: HeavyPunch
+[2026-01-14 23:07:08]    8: DriveImpact
+[2026-01-14 23:07:08]    9: Throw
+[2026-01-14 23:07:08]   10: HondaLightCombo
+[2026-01-14 23:07:08]   11: HondaMediumCombo
+[2026-01-14 23:07:08]   12: HondaHeavyCombo
+[2026-01-14 23:07:08]   13: Honda236L
+[2026-01-14 23:07:08]   14: Honda236M
+[2026-01-14 23:07:08]   15: Honda46M
+[2026-01-14 23:07:08] 
+[2026-01-14 23:07:09] 
+============================================================
+[2026-01-14 23:07:09] Episode 1/1000
+[2026-01-14 23:07:09] ============================================================
+[2026-01-14 23:07:14]   Step  10: Action=WalkBackward         Reward=  -0.95 HP: Self=79.78% Opp=79.69%
+[2026-01-14 23:07:17]   Step  20: Action=WalkBackward         Reward=  -0.10 HP: Self=79.78% Opp=80.02%
+[2026-01-14 23:07:24]   Step  30: Action=HeavyPunch           Reward=   0.55 HP: Self=79.78% Opp=78.43%
+[2026-01-14 23:07:34]   Step  40: Action=MediumPunch          Reward=   0.90 HP: Self=79.78% Opp=80.22%
+[2026-01-14 23:07:45]   Step  50: Action=LightPunch           Reward=  -1.10 HP: Self=79.78% Opp=80.29%
+[2026-01-14 23:07:49]   Step  60: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=80.29%
+[2026-01-14 23:08:00]   Step  70: Action=HondaMediumCombo     Reward=  49.15 HP: Self=79.78% Opp=78.66%
+[2026-01-14 23:08:07]   Step  80: Action=LightPunch           Reward=  -1.10 HP: Self=79.78% Opp=79.65%
+[2026-01-14 23:08:14]   Step  90: Action=HondaLightCombo      Reward=   0.90 HP: Self=79.78% Opp=79.69%
+[2026-01-14 23:08:27]   Step 100: Action=LightPunch           Reward=  -1.10 HP: Self=79.78% Opp=77.71%
+[2026-01-14 23:08:36]   Step 110: Action=DriveImpact          Reward=  -3.10 HP: Self=79.78% Opp=79.00%
+[2026-01-14 23:08:41]   Step 120: Action=HondaLightCombo      Reward=  -0.10 HP: Self=79.78% Opp=80.09%
+[2026-01-14 23:08:50]   Step 130: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.44%
+[2026-01-14 23:09:03]   Step 140: Action=DoNothing            Reward=  -0.10 HP: Self=79.78% Opp=80.28%
+[2026-01-14 23:09:11]   Step 150: Action=LightPunch           Reward=   0.90 HP: Self=79.67% Opp=80.05%
+[2026-01-14 23:09:19]   Step 160: Action=LightPunch           Reward=   0.90 HP: Self=79.65% Opp=79.53%
+[2026-01-14 23:09:24]   Step 170: Action=LightPunch           Reward=  48.93 HP: Self=79.64% Opp=80.24%
+[2026-01-14 23:09:27]   Step 180: Action=CrouchBlock          Reward=  -0.10 HP: Self=79.64% Opp=78.84%
+[2026-01-14 23:09:29]   Step 190: Action=WalkBackward         Reward=   0.90 HP: Self=79.64% Opp=79.97%
+[2026-01-14 23:09:44]   Step 200: Action=WalkForward          Reward=  -1.10 HP: Self=79.64% Opp=77.94%
+[2026-01-14 23:09:54]   Step 210: Action=WalkBackward         Reward=   0.90 HP: Self=79.64% Opp=77.65%
+[2026-01-14 23:10:03]   Step 220: Action=WalkForward          Reward=  -1.10 HP: Self=79.64% Opp=79.15%
+[2026-01-14 23:10:14]   Step 230: Action=WalkBackward         Reward=  -0.78 HP: Self=79.64% Opp=78.88%
+[2026-01-14 23:10:19]   Step 240: Action=WalkBackward         Reward=   0.90 HP: Self=79.64% Opp=79.82%
+[2026-01-14 23:10:24]   Step 250: Action=WalkBackward         Reward=   0.90 HP: Self=79.64% Opp=79.69%
+[2026-01-14 23:10:36]   Step 260: Action=LightPunch           Reward=  49.15 HP: Self=79.64% Opp=78.67%
+[2026-01-14 23:10:39]   Step 270: Action=CrouchBlock          Reward=  -1.06 HP: Self=79.64% Opp=79.96%
+[2026-01-14 23:10:42]   Step 280: Action=DoNothing            Reward=   0.90 HP: Self=79.64% Opp=80.00%
+[2026-01-14 23:10:48]   Step 290: Action=HeavyPunch           Reward=   0.16 HP: Self=79.64% Opp=78.19%
+[2026-01-14 23:10:57]   Step 300: Action=HondaLightCombo      Reward=  48.98 HP: Self=79.64% Opp=79.50%
+[2026-01-14 23:11:01]   Step 310: Action=DoNothing            Reward=   1.03 HP: Self=79.64% Opp=80.05%
+[2026-01-14 23:11:11]   Step 320: Action=HondaHeavyCombo      Reward=  -0.93 HP: Self=79.73% Opp=79.75%
+[2026-01-14 23:11:14]   Step 330: Action=LightPunch           Reward=  48.90 HP: Self=79.77% Opp=80.05%
+[2026-01-14 23:11:25]   Step 340: Action=HondaMediumCombo     Reward=  49.14 HP: Self=79.77% Opp=78.61%
+[2026-01-14 23:11:29]   Step 350: Action=LightPunch           Reward=  -0.10 HP: Self=79.78% Opp=80.12%
+[2026-01-14 23:11:41]   Step 360: Action=LightPunch           Reward=  -0.10 HP: Self=79.78% Opp=78.41%
+[2026-01-14 23:11:50]   Step 370: Action=HondaMediumCombo     Reward=  50.25 HP: Self=79.78% Opp=78.66%
+[2026-01-14 23:12:00]   Step 380: Action=WalkBackward         Reward=  -0.10 HP: Self=79.78% Opp=79.99%
+[2026-01-14 23:12:06]   Step 390: Action=DoNothing            Reward=  -0.10 HP: Self=79.78% Opp=80.21%
+[2026-01-14 23:12:23]   Step 400: Action=HondaLightCombo      Reward=  -0.10 HP: Self=79.78% Opp=76.45%
+[2026-01-14 23:12:35]   Step 410: Action=Honda236L            Reward=   0.90 HP: Self=79.78% Opp=80.05%
+[2026-01-14 23:12:49]   Step 420: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=80.06%
+[2026-01-14 23:13:05]   Step 430: Action=HondaHeavyCombo      Reward=   0.90 HP: Self=79.78% Opp=80.14%
+[2026-01-14 23:13:12]   Step 440: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.41%
+[2026-01-14 23:13:22]   Step 450: Action=DoNothing            Reward=  -1.10 HP: Self=79.78% Opp=79.67%
+[2026-01-14 23:13:27]   Step 460: Action=LightPunch           Reward=  -1.10 HP: Self=79.78% Opp=79.89%
+[2026-01-14 23:13:35]   Step 470: Action=HeavyPunch           Reward=  -1.10 HP: Self=79.78% Opp=80.10%
+[2026-01-14 23:13:43]   Step 480: Action=Honda46M             Reward=  -0.10 HP: Self=79.78% Opp=79.67%
+[2026-01-14 23:13:46]   Step 490: Action=LightPunch           Reward=  48.92 HP: Self=79.78% Opp=80.15%
+[2026-01-14 23:13:51]   Step 500: Action=WalkBackward         Reward=  -0.10 HP: Self=79.78% Opp=79.85%
+[2026-01-14 23:14:02]   Step 510: Action=HondaHeavyCombo      Reward=   0.90 HP: Self=79.78% Opp=77.70%
+[2026-01-14 23:14:15]   Step 520: Action=Honda46M             Reward=   0.90 HP: Self=79.78% Opp=79.41%
+[2026-01-14 23:14:25]   Step 530: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=78.96%
+[2026-01-14 23:14:35]   Step 540: Action=DoNothing            Reward=  -0.72 HP: Self=79.78% Opp=79.28%
+[2026-01-14 23:14:42]   Step 550: Action=LightPunch           Reward=  49.01 HP: Self=79.78% Opp=79.67%
+[2026-01-14 23:14:57]   Step 560: Action=Honda46M             Reward=  -0.10 HP: Self=79.78% Opp=80.12%
+[2026-01-14 23:15:07]   Step 570: Action=LightPunch           Reward=  -0.10 HP: Self=79.78% Opp=79.92%
+[2026-01-14 23:15:16]   Step 580: Action=HondaLightCombo      Reward=  48.94 HP: Self=79.78% Opp=79.55%
+[2026-01-14 23:15:30]   Step 590: Action=DriveImpact          Reward=  -1.10 HP: Self=79.78% Opp=80.22%
+[2026-01-14 23:15:44]   Step 600: Action=WalkForward          Reward=   0.90 HP: Self=79.78% Opp=80.29%
+[2026-01-14 23:16:02]   Step 610: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.50%
+[2026-01-14 23:16:09]   Step 620: Action=LightPunch           Reward=   0.90 HP: Self=79.78% Opp=80.15%
+[2026-01-14 23:16:12]   Step 630: Action=DoNothing            Reward=   0.90 HP: Self=79.78% Opp=80.19%
+[2026-01-14 23:16:28]   Step 640: Action=HondaMediumCombo     Reward=  51.05 HP: Self=79.78% Opp=79.64%
+[2026-01-14 23:16:34]   Step 650: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.88%
+[2026-01-14 23:16:49]   Step 660: Action=HondaHeavyCombo      Reward=  -0.92 HP: Self=79.78% Opp=79.82%
+[2026-01-14 23:16:58]   Step 670: Action=LightPunch           Reward=  49.17 HP: Self=79.78% Opp=79.43%
+[2026-01-14 23:17:07]   Step 680: Action=DoNothing            Reward=   0.90 HP: Self=79.78% Opp=80.30%
+[2026-01-14 23:17:16]   Step 690: Action=WalkBackward         Reward=  -1.10 HP: Self=79.78% Opp=80.28%
+[2026-01-14 23:17:21]   Step 700: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=80.20%
+[2026-01-14 23:17:29]   Step 710: Action=HondaMediumCombo     Reward=  49.39 HP: Self=79.78% Opp=79.50%
+[2026-01-14 23:17:36]   Step 720: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=80.00%
+[2026-01-14 23:17:52]   Step 730: Action=WalkBackward         Reward=   4.04 HP: Self=79.78% Opp=76.96%
+[2026-01-14 23:17:59]   Step 740: Action=HondaMediumCombo     Reward=  49.26 HP: Self=79.78% Opp=79.29%
+[2026-01-14 23:18:06]   Step 750: Action=WalkBackward         Reward=  -0.10 HP: Self=79.78% Opp=79.94%
+[2026-01-14 23:18:17]   Step 760: Action=DoNothing            Reward=   0.90 HP: Self=79.78% Opp=80.03%
+[2026-01-14 23:18:26]   Step 770: Action=HondaMediumCombo     Reward=  -0.10 HP: Self=79.78% Opp=79.99%
+[2026-01-14 23:18:38]   Step 780: Action=Honda46M             Reward=   0.90 HP: Self=79.78% Opp=79.73%
+[2026-01-14 23:18:51]   Step 790: Action=Honda236M            Reward=   0.90 HP: Self=79.78% Opp=80.27%
+[2026-01-14 23:18:54]   Step 800: Action=WalkBackward         Reward=  -0.99 HP: Self=79.78% Opp=80.15%
+[2026-01-14 23:18:57]   Step 810: Action=Honda236M            Reward=  -0.10 HP: Self=79.78% Opp=79.17%
+[2026-01-14 23:19:11]   Step 820: Action=LightPunch           Reward=   0.90 HP: Self=79.78% Opp=80.12%
+[2026-01-14 23:19:18]   Step 830: Action=DoNothing            Reward=  -1.10 HP: Self=79.78% Opp=80.00%
+[2026-01-14 23:19:20]   Step 840: Action=LightPunch           Reward=   0.90 HP: Self=79.78% Opp=80.06%
+[2026-01-14 23:19:31]   Step 850: Action=LightPunch           Reward=  48.94 HP: Self=79.78% Opp=79.71%
+[2026-01-14 23:19:34]   Step 860: Action=MediumPunch          Reward=   0.90 HP: Self=79.78% Opp=80.25%
+[2026-01-14 23:19:52]   Step 870: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.31%
+[2026-01-14 23:20:07]   Step 880: Action=HondaMediumCombo     Reward=  49.04 HP: Self=79.78% Opp=79.56%
+[2026-01-14 23:20:10]   Step 890: Action=LightPunch           Reward=  48.93 HP: Self=79.78% Opp=80.21%
+[2026-01-14 23:20:18]   Step 900: Action=LightPunch           Reward=  -0.10 HP: Self=79.78% Opp=78.70%
+[2026-01-14 23:20:23]   Step 910: Action=Throw                Reward=   0.90 HP: Self=79.78% Opp=79.68%
+[2026-01-14 23:20:25]   Step 920: Action=LightPunch           Reward=  48.96 HP: Self=79.78% Opp=79.95%
+[2026-01-14 23:20:36]   Step 930: Action=HondaMediumCombo     Reward=  50.29 HP: Self=79.78% Opp=78.89%
+[2026-01-14 23:20:38]   Step 940: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.25%
+[2026-01-14 23:20:44]   Step 950: Action=LightPunch           Reward=  51.03 HP: Self=79.78% Opp=79.02%
+[2026-01-14 23:20:47]   Step 960: Action=CrouchBlock          Reward=   0.90 HP: Self=79.78% Opp=77.65%
+[2026-01-14 23:20:56]   Step 970: Action=DoNothing            Reward=   0.90 HP: Self=79.78% Opp=80.02%
+[2026-01-14 23:21:13]   Step 980: Action=WalkBackward         Reward=   0.90 HP: Self=79.78% Opp=79.49%
+[2026-01-14 23:21:27]   Step 990: Action=HeavyPunch           Reward=   1.04 HP: Self=79.78% Opp=79.30%
+[2026-01-14 23:21:34]   Step 1000: Action=LightPunch           Reward=  -1.10 HP: Self=79.78% Opp=79.84%
+[2026-01-14 23:21:37]   Step 1010: Action=Honda236M            Reward=   0.90 HP: Self=79.78% Opp=79.53%
+[2026-01-14 23:21:49]   Step 1020: Action=HondaHeavyCombo      Reward=   0.90 HP: Self=79.78% Opp=80.17%
+[2026-01-14 23:21:54] 
+
+!!! Training interrupted by user !!!
+[2026-01-14 23:21:54] 
+Final model saved: models\model_final.pth
+[2026-01-14 23:21:54] Metrics saved: logs\run_20260114_230708\metrics.json
+[2026-01-14 23:21:54] 
+============================================================
+[2026-01-14 23:21:54] Training completed!
+[2026-01-14 23:21:54] ============================================================

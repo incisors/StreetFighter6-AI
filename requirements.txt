@@ -1,0 +1,23 @@
+# Street Fighter 6 Option-based RL Dependencies
+
+# Deep Learning
+torch>=2.0.0
+torchvision>=0.15.0
+
+# Computer Vision
+ultralytics>=8.0.0
+opencv-python>=4.8.0
+mss>=9.0.0
+
+# Scientific Computing
+numpy>=1.24.0
+
+# Game Control
+vgamepad>=0.0.8
+
+# Configuration
+pyyaml>=6.0
+
+# Optional: Visualization
+matplotlib>=3.7.0
+tensorboard>=2.13.0

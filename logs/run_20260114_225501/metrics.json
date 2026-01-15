@@ -1,0 +1,10 @@
+{
+  "episode_rewards": [],
+  "episode_lengths": [],
+  "win_rate": [],
+  "avg_damage_dealt": [],
+  "avg_damage_taken": [],
+  "max_combo": [],
+  "policy_loss": [],
+  "value_loss": []
+}

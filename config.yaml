@@ -1,0 +1,65 @@
+# Street Fighter 6 Option-based RL Configuration
+
+# 环境配置
+environment:
+  monitor_index: 2                 # 显示器索引
+  yolo_model_path: 'yolov8n.pt'   # YOLO模型路径
+  frame_skip: 4                    # 帧跳过数（加速训练）
+  max_episode_steps: 1800          # 单局最大步数（30秒@60fps）
+
+# 智能体配置
+agent:
+  state_dim: 26                    # 状态维度
+  action_dim: 16                   # Option数量（自动从OptionManager获取）
+  
+  # 网络架构
+  hidden_dim: 256                  # 隐藏层维度
+  
+  # 学习率
+  lr_policy: 0.0003               # 策略网络学习率
+  lr_value: 0.001                  # 价值网络学习率
+  
+  # PPO超参数
+  gamma: 0.99                      # 折扣因子
+  gae_lambda: 0.95                 # GAE lambda
+  clip_epsilon: 0.2                # PPO裁剪参数
+  entropy_coef: 0.01               # 熵正则化系数
+  value_coef: 0.5                  # 价值损失系数
+  max_grad_norm: 0.5               # 梯度裁剪阈值
+  
+  # 设备
+  device: 'auto'                   # 'auto', 'cuda', 'cpu'
+
+# 训练配置
+training:
+  num_episodes: 1000               # 训练episode数
+  update_frequency: 10             # 更新频率（每N个episode）
+  batch_size: 64                   # 批次大小
+  update_epochs: 4                 # 每次更新的训练轮数
+  
+  # 保存配置
+  save_frequency: 100              # 保存频率（每N个episode）
+  model_save_dir: 'models'         # 模型保存目录
+  log_dir: 'logs'                  # 日志目录
+  
+  # 恢复训练
+  resume_from: null                # checkpoint路径（null表示从头训练）
+
+# 奖励函数配置
+reward:
+  hit_damage: 100.0                # 造成伤害奖励
+  take_damage: -50.0               # 受到伤害惩罚
+  combo_multiplier: 2.0            # 连击倍数奖励
+  drive_usage: -5.0                # Drive消耗惩罚
+  distance_control: 1.0            # 距离控制奖励
+  wall_pressure: -2.0              # 被压墙惩罚
+  timeout: -0.1                    # 时间拖延惩罚
+  round_win: 1000.0                # 回合胜利奖励
+  round_lose: -500.0               # 回合失败惩罚
+  hit_confirm: 50.0                # 命中确认奖励（核心！）
+
+# 评估配置
+evaluation:
+  num_episodes: 10                 # 评估episode数
+  render: true                     # 是否渲染过程
+  model_path: 'models/model_final.pth'  # 评估模型路径
