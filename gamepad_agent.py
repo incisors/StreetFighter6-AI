@@ -30,7 +30,7 @@ class SF6Controller:
             'RIGHT': vg.XUSB_BUTTON.XUSB_GAMEPAD_DPAD_RIGHT
         }
         
-        print(f"SF6 Controller Ready. Facing Right: {self.facing_right}")
+        # print(f"SF6 Controller Ready. Facing Right: {self.facing_right}")
 
     # ================= 工具函数 =================
 
@@ -95,7 +95,7 @@ class SF6Controller:
         # 1. 获取要按的攻击键 (比如 ['MK', 'HK'])
         attack_btns = self._get_buttons(atype, strength)
         
-        print(f"执行 236{atype} ({strength}) -> 按键: {attack_btns}")
+        # print(f"执行 236{atype} ({strength}) -> 按键: {attack_btns}")
 
         # 2. 执行指令序列
         # ↓ (3帧)
@@ -108,7 +108,7 @@ class SF6Controller:
 
     def move_214(self, atype='K', strength='M'):
         attack_btns = self._get_buttons(atype, strength)
-        print(f"执行 214{atype} ({strength})")
+        # print(f"执行 214{atype} ({strength})")
 
         self.step(['DOWN'], 3)
         self.step(['DOWN', 'BACK'], 3)
@@ -117,7 +117,7 @@ class SF6Controller:
 
     def move_623(self, atype='P', strength='H'):
         attack_btns = self._get_buttons(atype, strength)
-        print(f"执行 623{atype} ({strength})")
+        # print(f"执行 623{atype} ({strength})")
 
         self.step(['FORWARD'], 3)
         self.step(['DOWN'], 3)
@@ -129,7 +129,7 @@ class SF6Controller:
         按顺序: 上 → 右 → 下 → 左 → 上 + 攻击键
         """
         attack_btns = self._get_buttons(atype, strength)
-        print(f"执行 360{atype} ({strength})")
+        # print(f"执行 360{atype} ({strength})")
 
         # 上 (2帧)
         self.step(['UP'], 2)
@@ -148,7 +148,7 @@ class SF6Controller:
         按顺序: 上 → 右 → 下 → 左 → 上 → 右 → 下 → 左 → 上 + 攻击键
         """
         attack_btns = self._get_buttons(atype, strength)
-        print(f"执行 720{atype} ({strength})")
+        # print(f"执行 720{atype} ({strength})")
 
         # 第一圈
         self.step(['UP'], 1)
@@ -165,17 +165,22 @@ class SF6Controller:
 
     def move_624(self, atype='P', strength='M'):
         """
-        624指令: 前 → 下 → 后 + 攻击键
+        624指令: 前 → 下前 → 下 → 下后 → 后 + 攻击键
+        精细化的半圆指令输入
         """
         attack_btns = self._get_buttons(atype, strength)
-        print(f"执行 624{atype} ({strength})")
+        # print(f"执行 624{atype} ({strength})")
 
-        # 前 (3帧)
-        self.step(['FORWARD'], 3)
-        # 下 (3帧)
-        self.step(['DOWN'], 3)
-        # 后 + 攻击键 (5帧)
-        self.step(['BACK'] + attack_btns, 5)
+        # 前 (2帧)
+        self.step(['FORWARD'], 2)
+        # 下前 (2帧)
+        self.step(['DOWN', 'FORWARD'], 2)
+        # 下 (2帧)
+        self.step(['DOWN'], 2)
+        # 下后 (2帧)
+        self.step(['DOWN', 'BACK'], 2)
+        # 后 + 攻击键 (2帧)
+        self.step(['BACK'] + attack_btns, 2)
 
 
 # ================= 基础移动与防御招式封装 =================
@@ -185,7 +190,7 @@ class SF6Controller:
         前走 - 按住前进方向
         frames: 持续帧数 (默认10帧)
         """
-        print(f"前走 {frames}帧")
+        # print(f"前走 {frames}帧")
         self.step(['FORWARD'], frames)
 
     def walk_backward(self, frames=10):
@@ -193,7 +198,7 @@ class SF6Controller:
         后走 - 按住后退方向
         frames: 持续帧数 (默认10帧)
         """
-        print(f"后走 {frames}帧")
+        # print(f"后走 {frames}帧")
         self.step(['BACK'], frames)
 
     def jump_forward(self):
@@ -201,7 +206,7 @@ class SF6Controller:
         前跳 - 斜上前方向
         跳跃总时长约43帧，这里保持输入5帧后释放
         """
-        print("前跳")
+        # print("前跳")
         self.step(['UP', 'FORWARD'], 5)
         # 跳跃后空中时间
         self.wait(38)
@@ -211,7 +216,7 @@ class SF6Controller:
         后跳 - 斜上后方向
         跳跃总时长约40帧，这里保持输入5帧后释放
         """
-        print("后跳")
+        # print("后跳")
         self.step(['UP', 'BACK'], 5)
         # 跳跃后空中时间
         self.wait(38)
@@ -221,7 +226,7 @@ class SF6Controller:
         前前滑步 (前冲) - 快速双击前进方向
         指令: 前 → 松开 → 前
         """
-        print("前前滑步")
+        # print("前前滑步")
         self.wait(1)
         # 第一次前
         self.step(['FORWARD'], 2)
@@ -236,7 +241,7 @@ class SF6Controller:
         后后滑步 (后撤) - 快速双击后退方向
         指令: 后 → 松开 → 后
         """
-        print("后后滑步")
+        # print("后后滑步")
         self.wait(1)
         # 第一次后
         self.step(['BACK'], 2)
@@ -252,17 +257,17 @@ class SF6Controller:
         在街霸6中，下+后 = 蹲防御
         frames: 持续帧数 (默认60帧 = 1秒)
         """
-        print(f"蹲防御 {frames}帧")
+        # print(f"蹲防御 {frames}帧")
         self.step(['DOWN', 'BACK'], frames)
     
     def drive_impact(self):
         """斗气迸发 (HP + HK)"""
-        print("执行 Drive Impact")
+        # print("执行 Drive Impact")
         self.step(['HP', 'HK'], 2)
 
     def drive_defense(self, frames=10):
         """斗气防御 (MP + MK)"""
-        print("执行 Drive Defense")
+        # print("执行 Drive Defense")
         self.step(['MP', 'MK'], frames)
 
     def drive_reversal(self):
@@ -270,7 +275,7 @@ class SF6Controller:
         斗气反攻 - 前 + HP + HK
         用于从防御状态反击
         """
-        print("执行斗气反攻")
+        # print("执行斗气反攻")
         self.step(['FORWARD', 'HP', 'HK'], 5)
 
     def throw(self):
@@ -278,7 +283,7 @@ class SF6Controller:
         摔投 - LP + LK
         近距离投技
         """
-        print("执行摔投")
+        # print("执行摔投")
         self.step(['LP', 'LK'], 5)
 
     def back_throw(self):
@@ -286,7 +291,7 @@ class SF6Controller:
         后摔投 - 后 + LP + LK
         向后方向投掷对手
         """
-        print("执行后摔投")
+        # print("执行后摔投")
         self.step(['BACK', 'LP', 'LK'], 5)
 
     def drive_dash(self):
@@ -295,7 +300,7 @@ class SF6Controller:
         完美格挡后的快速前冲
         组合技：Drive Defense → Dash Forward
         """
-        print("执行绿冲 (斗气防御+前冲)")
+        # print("执行绿冲 (斗气防御+前冲)")
         # 斗气防御 (短暂按住)
         self.step(['MP', 'MK'], 2)
         self.step(['FORWARD', 'MP', 'MK'], 2)
@@ -305,18 +310,113 @@ class SF6Controller:
         self.step(['FORWARD', 'MP', 'MK'], 2)
         self.step(['MP', 'MK'], 2)
 
-        
+    def command_throw(self, strength='M'):
+        """
+        指令投 - 624指令 (前→下→后 + 腿)
+        通常用于近距离投技，比普通投更远
+        strength: 'L' (轻), 'M' (中), 'H' (重)
+        """
+        # print(f"执行指令投 624K ({strength})")
+
+        self.move_624(atype='K', strength=strength)
+
+    def light_punch(self, frames=3):
+        """
+        轻拳 (LP)
+        frames: 持续帧数 (默认3帧)
+        """
+        # print("轻拳")
+        self.step(['LP'], frames)
+
+    def medium_punch(self, frames=3):
+        """
+        中拳 (MP)
+        fraes: 持续帧数 (默认3帧)
+        """
+        # print("中拳")
+        self.step(['MP'], frames)
+
+    def heavy_punch(self, frames=3):
+        """
+        重拳 (HP)
+        frames: 持续帧数 (默认3帧)
+        """
+        # print("重拳")
+        self.step(['HP'], frames)
+
+    def light_kick(self, frames=3):
+        """
+        轻腿 (LK)
+        frames: 持续帧数 (默认3帧)
+        """
+        # print("轻腿")
+        self.step(['LK'], frames)
+
+    def medium_kick(self, frames=3):
+        """
+        中腿 (MK)
+        frames: 持续帧数 (默认3帧)
+        """
+        # print("中腿")
+        self.step(['MK'], frames)
+
+    def heavy_kick(self, frames=3):
+        """
+        重腿 (HK)
+        frames: 持续帧数 (默认3帧)
+        """
+        # print("重腿")
+        self.step(['HK'], frames)
+
+
 
 # ================= 本田专用连招 (Honda Combos) =================
+    
+    def honda_light_combo(self):
+        self.step(['BACK', 'DOWN', 'LP'], 6)
+        self.step(['BACK', 'DOWN'], 6)
+        self.step(['BACK', 'DOWN', 'LP'], 6)
+        self.step(['BACK', 'DOWN'], 6)
+        self.step(['BACK', 'DOWN', 'LP'], 6)
+        self.step(['BACK', 'DOWN'], 10)
+        self.step(['UP', 'HK'], 3)
+        self.wait(80)
+    
+    def honda_medium_combo_no_drive(self):
+        self.move_214(atype='P', strength='M')
+        
+        
+    def honda_medium_combo(self):
+        """
+        本田中连招: 中拳 -> 斗气防御 -> 中拳 -> 重拳 -> 本田重连招
+        """
+        # print("执行本田中连招")
+
+        # 中拳
+        # self.medium_punch(frames=3)
+
+        # 斗气防御 (取消)
+        self.drive_defense(frames=3)
+        
+        self.wait(25)
+
+        # 中拳
+        self.medium_punch(frames=3)
+
+        # 等待
+        self.wait(35)
+
+        # 重拳
+        self.heavy_punch(frames=3)
+
+        # 接本田重连招
+        self.honda_heavy_combo()
 
     def honda_heavy_combo(self):
         """
         本田连招1: 前进重拳 -> 236轻腿 -> 下蹲重拳 -> 跳跃重腿
         """
-        print("执行本田连招1")
-        self.step(['FORWARD'], 3)
-        # 站立重拳
-        self.step(['HP'], 3)
+        # print("执行本田连招1")
 
         # 236轻腿波动
         self.move_236(atype='K', strength='L')
@@ -341,7 +441,7 @@ class SF6Controller:
         蓄力指令: 按住下 50帧 -> 前 + 拳
         """
         attack_btns = self._get_buttons('P', strength)
-        print(f"执行本田头槌 {strength})")
+        # print(f"执行本田头槌 {strength})")
 
         # 按住下蹲蓄力
         self.step(['DOWN','BACK'], 45)
@@ -356,7 +456,7 @@ class SF6Controller:
         蓄力指令: 按住下 50帧 -> 上 + 腿
         """
         attack_btns = self._get_buttons('K', strength)
-        print(f"执行本田连招3 (下蓄上升头槌 {strength})")
+        # print(f"执行本田连招3 (下蓄上升头槌 {strength})")
 
         # 按住下蹲蓄力
         self.step(['DOWN','BACK'], 45)
@@ -375,10 +475,7 @@ if __name__ == "__main__":
     sf.reset()
     
     sf.walk_forward(30)      # 前走30帧
-    sf.walk_backward(30)     # 后走30帧
-    sf.walk_backward(30)     # 后走30帧
-    sf.drive_dash()
-    sf.wait(30)
-    sf.throw()
-    
+    sf.medium_punch()        # 中拳
+    sf.wait(5)              # 等待15帧
+    sf.honda_medium_combo_no_drive()  # 本田中连招（无斗气防御）
     print("测试完成")

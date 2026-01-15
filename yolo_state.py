@@ -685,10 +685,14 @@ class RLStatePacker:
     def __init__(self, infer_w: int, infer_h: int):
         self.infer_w = float(infer_w)
         self.infer_h = float(infer_h)
-        
+
         # 缓存上一帧的状态 (x, y, w, h)
         self.last_self_box: Optional[Tuple[int, int, int, int]] = None
         self.last_opp_box: Optional[Tuple[int, int, int, int]] = None
+
+        # 血量历史记录 (用于检测命中)
+        self.opp_hp_history: list = [1.0, 1.0]  # [上上帧, 上一帧]
+        self.self_hp_history: list = [1.0, 1.0]  # [上上帧, 上一帧] (可选)
 
     def _get_physics(self, box, prev_box):
         """
@@ -729,17 +733,17 @@ class RLStatePacker:
 
     def pack(
         self,
-        self_box: Optional['BBox'], 
+        self_box: Optional['BBox'],
         opp_box: Optional['BBox'],
         self_is_left: bool,
-        self_status: Dict[str, float], 
+        self_status: Dict[str, float],
         opp_status: Dict[str, float],
     ) -> np.ndarray:
-        
+
         # 1. 计算物理状态 (增加 dh)
         sx, sy, sw, sh, svx, svy, sdw, sdh, s_cache = self._get_physics(self_box, self.last_self_box)
         ox, oy, ow, oh, ovx, ovy, odw, odh, o_cache = self._get_physics(opp_box, self.last_opp_box)
-        
+
         self.last_self_box = s_cache if self_box else self.last_self_box
         self.last_opp_box = o_cache if opp_box else self.last_opp_box
 
@@ -747,7 +751,7 @@ class RLStatePacker:
         # 水平距离: 正数=敌在前, 负数=敌在后(Cross up)
         dist_x = (ox - sx) if self_is_left else (sx - ox)
         # 垂直距离: 正数=敌在下, 负数=敌在上
-        dist_y = oy - sy 
+        dist_y = oy - sy
 
         # 3. 墙角距离 (Corner Awareness)
         # 如果 self_is_left (我面朝右)，我的背后是 x=0 (Left Wall)，敌人的背后是 x=1 (Right Wall)
@@ -755,7 +759,11 @@ class RLStatePacker:
         wall_dist_self = sx if self_is_left else (1.0 - sx)
         wall_dist_opp  = (1.0 - ox) if self_is_left else ox
 
-        # 4. 组装向量 (总维度: 23)
+        # 4. 获取当前血量
+        current_opp_hp = opp_status.get('hp', 0.0)
+        current_self_hp = self_status.get('hp', 0.0)
+
+        # 5. 组装向量 (总维度: 26 = 23 + 3)
         state_vec = np.array([
             # --- Self Physics (8) ---
             sw, sh,       # 体型
@@ -766,7 +774,7 @@ class RLStatePacker:
             float(self_status.get('is_jumping', False)), # 状态位直接给 float
 
             # --- Self Resources (3) ---
-            self_status.get('hp', 0),
+            current_self_hp,
             self_status.get('drive', 0),
             self_status.get('super', 0) / 3.0,
 
@@ -779,14 +787,26 @@ class RLStatePacker:
             float(opp_status.get('is_jumping', False)),
 
             # --- Opponent Resources (3) ---
-            opp_status.get('hp', 0),
+            current_opp_hp,
             opp_status.get('drive', 0),
             opp_status.get('super', 0) / 3.0,
 
             # --- Relative Spatial (1) ---
             dist_x,       # 敌我水平距离 (最关键的数据)
-            
+
+            # --- ★★★ Hit Detection (3) ★★★ ---
+            self.opp_hp_history[1],  # Index 23: 对手上一帧血量
+            self.opp_hp_history[0],  # Index 24: 对手上上帧血量
+            current_opp_hp,          # Index 25: 对手当前血量 (用于对比)
+
         ], dtype=np.float32)
+
+        # 6. 更新血量历史 (循环队列)
+        self.opp_hp_history[0] = self.opp_hp_history[1]  # 上上帧 = 上一帧
+        self.opp_hp_history[1] = current_opp_hp          # 上一帧 = 当前帧
+
+        self.self_hp_history[0] = self.self_hp_history[1]
+        self.self_hp_history[1] = current_self_hp
 
         return state_vec
 
@@ -837,13 +857,17 @@ def main():
 
     show_hud_debug = True
 
-    print("Starting. Press ESC to quit.")
-    print("SET IDENTITY: Press '1' if you are P1 (Left Start), '2' if P2 (Right Start).")
-    print("Identity determines HP/Drive source. Matcher tracks Jump/Distance.")
+    # print("Starting. Press ESC to quit.")
+    # print("SET IDENTITY: Press '1' if you are P1 (Left Start), '2' if P2 (Right Start).")
+    # print("Identity determines HP/Drive source. Matcher tracks Jump/Distance.")
 
     fps_smooth = 0.0
     last_print = time.time()
-    last_debug_print = time.time() # 调试打印频率控制
+    # last_debug_print = time.time() # 调试打印频率控制
+
+    # 初始化 FPS 计数器
+    fps_counter = 0
+    fps_start_time = time.time()
 
     # 初始化 RL 打包器
     packer = RLStatePacker(infer_w=640, infer_h=360)
@@ -861,12 +885,21 @@ def main():
         inst_fps = 1.0 / max(1e-6, dt)
         fps_smooth = 0.9 * fps_smooth + 0.1 * inst_fps
 
+        # FPS 计数器 - 每秒打印一次
+        fps_counter += 1
+        now = time.time()
+        if now - fps_start_time >= 1.0:
+            actual_fps = fps_counter / (now - fps_start_time)
+            print(f"推理FPS: {actual_fps:.2f}")
+            fps_counter = 0
+            fps_start_time = now
+
         key = cv2.waitKey(1) & 0xFF
         if key == 27:
             break
         if key in (ord('r'), ord('R')):
             matcher.reset()
-            print("Matcher reset.")
+            # print("Matcher reset.")
 
         # ==========================================
         # ★★★ 改进的身份设定逻辑 ★★★
@@ -874,7 +907,7 @@ def main():
         # 按 '1'：我是 P1 (通常开局在左)
         if key == ord('1'):
             am_i_p1 = True  # 锁定 UI 数据源为 P1
-            print("Identity Set: I AM P1. (Self HP = P1 bar)")
+            # print("Identity Set: I AM P1. (Self HP = P1 bar)")
             # 同时也顺便初始化视觉匹配器 (假定 P1 目前在左边)
             if left is not None and right is not None:
                 matcher.init_from_choice(img, left, right, choose_left_as_self=True)
@@ -882,7 +915,7 @@ def main():
         # 按 '2'：我是 P2 (通常开局在右)
         elif key == ord('2'):
             am_i_p1 = False # 锁定 UI 数据源为 P2
-            print("Identity Set: I AM P2. (Self HP = P2 bar)")
+            # print("Identity Set: I AM P2. (Self HP = P2 bar)")
             # 同时也顺便初始化视觉匹配器 (假定 P2 目前在右边)
             if left is not None and right is not None:
                 matcher.init_from_choice(img, left, right, choose_left_as_self=False)
@@ -901,13 +934,13 @@ def main():
         # ==========================================
         # 放在 pack 之前，用于诊断原始数据
         now = time.time()
-        if now - last_debug_print > 0.5:  # 每0.5秒打印一次
-            last_debug_print = now
-            if left is not None and right is not None:
-                raw_dist_px = abs(right.cx - left.cx)
-                calc_norm_dist = raw_dist_px / float(vision.infer_w)
-                # 仅打印诊断信息
-                print(f"[DEBUG] Raw Dist Px: {raw_dist_px:.1f} | Norm Dist: {calc_norm_dist:.4f}")
+        # if now - last_debug_print > 0.5:  # 每0.5秒打印一次
+        #     last_debug_print = now
+        #     if left is not None and right is not None:
+        #         raw_dist_px = abs(right.cx - left.cx)
+        #         calc_norm_dist = raw_dist_px / float(vision.infer_w)
+        #         # 仅打印诊断信息
+        #         print(f"[DEBUG] Raw Dist Px: {raw_dist_px:.1f} | Norm Dist: {calc_norm_dist:.4f}")
 
         # ==========================================
         # 视觉状态映射 (Jump/Knockdown/Facing)
@@ -970,8 +1003,8 @@ def main():
             if left: cv2.rectangle(img, (left.x1, left.y1), (left.x2, left.y2), (0,255,0), 2)
             if right: cv2.rectangle(img, (right.x1, right.y1), (right.x2, right.y2), (255,0,0), 2)
             # 画 Warp
-            if hud.last_p1_bar is not None: cv2.imshow("P1_HP_BAR_WARP", hud.last_p1_bar)
-            if hud.last_p2_bar is not None: cv2.imshow("P2_HP_BAR_WARP", hud.last_p2_bar)
+            # if hud.last_p1_bar is not None: cv2.imshow("P1_HP_BAR_WARP", hud.last_p1_bar)
+            # if hud.last_p2_bar is not None: cv2.imshow("P2_HP_BAR_WARP", hud.last_p2_bar)
 
         s_stats = {
             'hp': self_hp if self_hp is not None else 0.0,
@@ -999,24 +1032,32 @@ def main():
                 self_status=s_stats,
                 opp_status=o_stats
             )
-            
-            
-            
-            # --- 打印 RL 观察向量 (Debug) ---
-            # 这是一个 23 维的向量
-            # Index 12 = Opponent Delta Width (对手出招检测)
-            # Index 22 = Distance X (敌我距离)
-            # Index 13 = Self Delta Height (自身高度变化)
-            if now - last_print > 0.2: # 控制打印频率
-                last_print = now
-                print(f"RL Vec: {rl_observation.shape} | "
-                      f"O_DW: {rl_observation[12]:.3f} | " # 对手宽度突变
-                      f"O_DH: {rl_observation[13]:.3f} | " # 对手高度突变
-                      f"Dist: {rl_observation[22]:.3f}")  # 敌我距离
-            
-        cv2.imshow("SF6 Vision (Monitor 2)", img)
 
-    cv2.destroyAllWindows()
+
+
+            # --- 打印 RL 观察向量 (Debug) ---
+            # 现在是 26 维向量 (23 + 3)
+            # Index 16 = Opponent Delta Width (对手出招检测)
+            # Index 22 = Distance X (敌我距离)
+            # Index 23 = 对手上一帧血量
+            # Index 24 = 对手上上帧血量
+            # Index 25 = 对手当前血量
+            # if now - last_print > 0.2: # 控制打印频率
+            #     last_print = now
+
+            #     # 计算血量变化 (命中检测)
+            #     hp_diff_last = rl_observation[23] - rl_observation[25]  # 上一帧 - 当前帧
+            #     hit_detected = "🎯 HIT!" if hp_diff_last > 0.005 else ""
+
+            #     print(f"RL Vec: {rl_observation.shape} | "
+            #           f"O_DW: {rl_observation[16]:.3f} | "  # 对手宽度突变
+            #           f"Dist: {rl_observation[22]:.3f} | "  # 敌我距离
+            #           f"OppHP: [{rl_observation[24]:.3f}, {rl_observation[23]:.3f}, {rl_observation[25]:.3f}] | "  # [上上帧, 上一帧, 当前]
+            #           f"Δ: {hp_diff_last:.4f} {hit_detected}")  # 血量变化
+            
+        # cv2.imshow("SF6 Vision (Monitor 2)", img)
+
+    # cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":
