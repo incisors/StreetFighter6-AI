@@ -37,6 +37,12 @@
 
    输出里有 `"ok": true` 就是装好了。
 
+5. 可选：用仓库里已经学好的对手招式表开局，不用从头学。**会覆盖你自己学到的表**，只在第一次安装时做：
+
+   ```powershell
+   Copy-Item data\parry_table.json "$game\reframework\data\sf6ai\dev\"
+   ```
+
 ## 使用
 
 ### 让脚本打电脑（推荐）
@@ -111,6 +117,16 @@ lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 
 | 多对空 | 调高 `anti_air` |
 
 其他配置：[`neutral.json`](data/neutral.json) 是牵制招和绿冲，[`assist_clips.json`](data/assist_clips.json) 是起手后的连招按键，[`enders.json`](data/enders.json) 是抛起后的收尾。
+
+## 附带的数据
+
+| 文件 | 内容 | 主程序用吗 |
+|---|---|---|
+| [`parry_table.json`](data/parry_table.json) | 学到的对手招式表：14 个角色、424 招，按"角色 ID → 动作 ID"存。是某一时刻的快照，不会自动更新 | 复制进游戏目录后才用（安装第 5 步） |
+| [`moves_candidates.json`](data/moves_candidates.json) | 从 4 份回放录像里整理的本田出招片段：逐帧按键、距离、伤害 | 不用，供参考 |
+| [`moves_verified.json`](data/moves_verified.json) | 上面的片段在训练模式里重放验证的结果 | 不用，供参考 |
+
+这些文件只有帧数、距离、动作编号和按键，不含玩家名、账号或回放编号。原始录像没有放进仓库。
 
 ## 出问题时
 
