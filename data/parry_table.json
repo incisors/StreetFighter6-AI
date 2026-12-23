@@ -3282,6 +3282,215 @@
             "reach": 36
         }
     },
+    "28": {
+        "1012": {
+            "contact": 9,
+            "guard": 7,
+            "hits": [
+                9,
+                22
+            ],
+            "lead_p": 0,
+            "miss": 0,
+            "multi": true,
+            "reach": 146
+        },
+        "1027": {
+            "contact": 14,
+            "guard": 7,
+            "hits": [
+                14,
+                26
+            ],
+            "lead_p": 0,
+            "miss": 0,
+            "multi": true,
+            "reach": 112
+        },
+        "1200": {
+            "contact": 60,
+            "hits": [
+                60,
+                10,
+                14,
+                18,
+                22,
+                26,
+                30,
+                31
+            ],
+            "lead_p": 0,
+            "miss": 0,
+            "multi": true,
+            "proj": true,
+            "reach": 68,
+            "shots": [
+                {
+                    "d": 68,
+                    "t": 6
+                }
+            ]
+        },
+        "600": {
+            "act_end": 5,
+            "free": 13,
+            "guard": 7
+        },
+        "601": {
+            "act_end": 5,
+            "contact": 3,
+            "free": 13,
+            "guard": 7,
+            "reach": 127
+        },
+        "603": {
+            "act_end": 10,
+            "contact": 7,
+            "free": 28,
+            "guard": 7,
+            "reach": 192
+        },
+        "605": {
+            "contact": 8,
+            "guard": 7,
+            "reach": 200
+        },
+        "610": {
+            "contact": 8,
+            "guard": 7,
+            "reach": 171
+        },
+        "611": {
+            "contact": 13,
+            "guard": 7,
+            "reach": 80
+        },
+        "613": {
+            "act_end": 5,
+            "contact": 3,
+            "free": 13,
+            "guard": 7,
+            "reach": 143
+        },
+        "616": {
+            "contact": 5,
+            "guard": 7,
+            "reach": 147
+        },
+        "620": {
+            "contact": 4,
+            "guard": 6,
+            "reach": 93
+        },
+        "623": {
+            "contact": 6,
+            "guard": 6,
+            "reach": 229
+        },
+        "633": {
+            "act_end": 10,
+            "contact": 8,
+            "free": 102,
+            "guard": 5,
+            "reach": 100
+        },
+        "634": {
+            "contact": 9,
+            "guard": 5,
+            "reach": 166
+        },
+        "643": {
+            "contact": 7,
+            "guard": 7,
+            "reach": 90
+        },
+        "732": {
+            "contact": 0,
+            "hits": [
+                0,
+                67
+            ],
+            "lead_p": 0,
+            "miss": 0,
+            "multi": true,
+            "proj": true,
+            "reach": 108,
+            "shots": [
+                {
+                    "d": 108,
+                    "t": 0
+                }
+            ]
+        },
+        "855": {
+            "act_end": 26,
+            "contact": 25,
+            "free": 62,
+            "guard": 7,
+            "reach": 167
+        },
+        "857": {
+            "contact": 25,
+            "guard": 7,
+            "reach": 139
+        },
+        "900": {
+            "proj": true,
+            "reach": 221,
+            "shots": [
+                {
+                    "d": 221,
+                    "t": 19
+                }
+            ]
+        },
+        "901": {
+            "contact": 22,
+            "proj": true,
+            "reach": 363,
+            "shots": [
+                {
+                    "d": 363,
+                    "t": 53
+                },
+                {
+                    "d": 227,
+                    "t": 22
+                }
+            ]
+        },
+        "903": {
+            "contact": 29,
+            "proj": true,
+            "reach": 287,
+            "shots": [
+                {
+                    "d": 287,
+                    "t": 27
+                }
+            ]
+        },
+        "908": {
+            "proj": true,
+            "reach": 227,
+            "shots": [
+                {
+                    "d": 227,
+                    "t": 65
+                }
+            ]
+        },
+        "955": {
+            "proj": true,
+            "reach": 245,
+            "shots": [
+                {
+                    "d": 245,
+                    "t": 26
+                }
+            ]
+        }
+    },
     "30": {
         "603": {
             "contact": 7,
@@ -3573,7 +3782,7 @@
             "contact": 3,
             "free": 15,
             "guard": 7,
-            "reach": 196
+            "reach": 198
         },
         "604": {
             "act_end": 11,
@@ -3583,7 +3792,7 @@
             "pun": {
                 "hp": {
                     "hit": 251,
-                    "miss": 260
+                    "miss": 257
                 }
             },
             "reach": 231
@@ -3605,7 +3814,7 @@
             "guard": 7,
             "pun": {
                 "cmp": {
-                    "miss": 221
+                    "miss": 211
                 },
                 "hp": {
                     "miss": 198
@@ -3620,7 +3829,7 @@
             "guard": 7,
             "pun": {
                 "hp": {
-                    "miss": 233
+                    "miss": 215
                 }
             },
             "reach": 237
@@ -3677,34 +3886,48 @@
             "multi": true,
             "reach": 193
         },
+        "642": {
+            "contact": 11,
+            "guard": 5,
+            "reach": 167
+        },
         "644": {
+            "act_end": 13,
             "contact": 7,
+            "free": 43,
             "guard": 5,
             "reach": 101
+        },
+        "645": {
+            "act_end": 10,
+            "free": 38,
+            "guard": 5
         },
         "655": {
             "contact": 6,
             "guard": 7,
-            "reach": 156
+            "reach": 158
         },
         "660": {
             "contact": 13,
             "guard": 7,
-            "reach": 193
+            "reach": 195
         },
         "678": {
             "contact": 8,
             "guard": 6,
-            "reach": 135
+            "reach": 182
         },
         "679": {
+            "act_end": 10,
             "contact": 8,
+            "free": 30,
             "guard": 6,
             "reach": 118
         },
         "682": {
             "act_end": 19,
-            "contact": 18,
+            "contact": 13,
             "free": 33,
             "guard": 7,
             "reach": 254
@@ -3715,14 +3938,16 @@
             "reach": 97
         },
         "855": {
+            "act_end": 26,
             "contact": 25,
+            "free": 62,
             "guard": 7,
             "reach": 256
         },
         "903": {
             "contact": 14,
             "guard": 7,
-            "reach": 138
+            "reach": 140
         },
         "930": {
             "proj": true,
@@ -3741,6 +3966,16 @@
                 {
                     "d": 150,
                     "t": 101
+                }
+            ]
+        },
+        "940": {
+            "proj": true,
+            "reach": 96,
+            "shots": [
+                {
+                    "d": 96,
+                    "t": 111
                 }
             ]
         }

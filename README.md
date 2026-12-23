@@ -122,7 +122,7 @@ lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 
 
 | 文件 | 内容 | 主程序用吗 |
 |---|---|---|
-| [`parry_table.json`](data/parry_table.json) | 学到的对手招式表：14 个角色、424 招，按"角色 ID → 动作 ID"存。是某一时刻的快照，不会自动更新 | 复制进游戏目录后才用（安装第 5 步） |
+| [`parry_table.json`](data/parry_table.json) | 学到的对手招式表：15 个角色、451 招，按"角色 ID → 动作 ID"存。是某一时刻的快照，不会自动更新 | 复制进游戏目录后才用（安装第 5 步） |
 | [`moves_candidates.json`](data/moves_candidates.json) | 从 4 份回放录像里整理的本田出招片段：逐帧按键、距离、伤害 | 不用，供参考 |
 | [`moves_verified.json`](data/moves_verified.json) | 上面的片段在训练模式里重放验证的结果 | 不用，供参考 |
 
