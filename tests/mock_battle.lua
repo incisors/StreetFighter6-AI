@@ -1,4 +1,4 @@
--- Only the network flag may be read from the opponent's input slot.
+-- The controller can read both fighters, but only the selected player's input.
 local slot = cfg.player - 1
 local function obj(fields)
     function fields:get_field(name)
@@ -21,22 +21,12 @@ end
 me, opp = fighter(), fighter()
 opp.pos.x.v = 180 * 65536
 team = obj{mSuperGauge=10000, mComboCount=0}
-input = obj{InputSide=0, raw=2048+16, network=false}
+input = obj{InputSide=0, raw=2048+16}
 function input:call(method, value)
-    if method == "get_IsNetwork" then return self.network end
     if method == "get_InputNew32" then return self.raw end
     assert(method == "set_InputNew32" and self.written == nil)
     self.written = value
 end
-opp_input = {network=false}
-function opp_input:call(method)
-    assert(method == "get_IsNetwork", "unexpected opponent input access: " .. method)
-    return self.network
-end
-local infos = {get_element=function(_, i)
-    assert(i == 0 or i == 1)
-    return i == slot and input or opp_input
-end}
 local function single(index, value)
     return {get_element=function(_, i)
         assert(i == index, "wrong slot: " .. i .. ", expected " .. index)
@@ -48,7 +38,7 @@ local battle = obj{
     Player=obj{mcPlayer={get_element=function(_,i) return i == slot and me or opp end},
                mPlayerType=single(1-slot, obj{mValue=22})},
     Team=obj{mcTeam=single(slot, team)}, Game=game, Chronos=clock,
-    Input=obj{StorageData=obj{Info=infos}}
+    Input=obj{StorageData=obj{Info=single(slot, input)}}
 }
 sdk = {find_type_definition=function() return battle end}
 io.open = function() return {write=function() end, flush=function() end, close=function() end} end

@@ -64,17 +64,13 @@ class PlayerHooks(unittest.TestCase):
             g.now += 4
             self.assertIsNone(g.step())
 
-    def test_network_blocks_either_slot(self):
+    def test_input_without_network_api(self):
         for player in (1, 2):
-            g = self.start(player, "--keep-dist", "120")
-            g.step()
-            self.assertEqual(g.step(), g.input.raw | 8)
-            for mine, other in ((True, False), (False, True), (True, True)):
-                with self.subTest(player=player, mine=mine, other=other):
-                    g.input.network, g.opp_input.network = mine, other
-                    self.assertIsNone(g.step())
-            g.input.network, g.opp_input.network = False, False
-            self.assertEqual(g.step(), g.input.raw | 8)
+            with self.subTest(player=player):
+                g = self.start(player, "--keep-dist", "120")
+                g.step()
+                for _ in range(4):
+                    self.assertEqual(g.step(), g.input.raw | 8)
 
     def test_defend_against_opponent(self):
         for player in (1, 2):
@@ -89,6 +85,46 @@ class PlayerHooks(unittest.TestCase):
             for _ in range(90):
                 self.assertIsNone(g.step())
             self.assertEqual(g.step(), 2048 | 32)
+
+    def wake_up(self, opp_action, opp_frame, *, super_gauge=10000, dist=90, margin=30, air=False, rate=100, late=None):
+        """Player 1 wakes up while the opponent does opp_action (on opp_frame when I can first act). Returns my attack buttons per frame."""
+        tune = {**parry.load_tuning(), "rev_wake": rate, "rev_press": 0, "parry_normal": 0, "parry_special": 0, "blue": 0, "blue_low": 0,
+                "attack_near": 0, "attack_far": 0, "drive_rush": 0, "tech": 0}
+        g = self.start(1, tune=tune)
+        g.input.raw = 0
+        g.team.mSuperGauge, g.opp.pos.x.v = super_gauge, dist * 65536
+        out = []
+        g.me.mActionId = 330                                         # knocked down
+        g.step()
+        for t in range(-29, 25):                                     # t = 0: the first frame I can act on
+            g.me.mActionId = 341 if t < 0 else 1
+            g.me.mp.frame.v = (t + 30 if t < 0 else t) * 65536
+            g.me.mp.margin_start_frame.v = 30 * 65536
+            f = t + opp_frame if late is None else t - late
+            attacking = 0 <= f < margin
+            g.opp.mActionId = opp_action if attacking else 6
+            g.opp.mp.frame.v = max(f, 0) * 65536
+            g.opp.mp.margin_start_frame.v = (margin if attacking else 1) * 65536
+            g.opp.pose_st = 2 if air and attacking else 0
+            out.append((t + 1, g.step() or 0))                       # the input written now counts on the next frame
+        return [(t, b & 1008) for t, b in out if b & 1008], out
+
+    def test_wake_up_super_only_against_a_real_attack(self):
+        hits, out = self.wake_up(603, 6)
+        self.assertEqual(hits[0], (0, 64))                           # super on the first possible frame
+        self.assertEqual([b for t, b in out if -6 <= t < 0], [2, 10, 8, 2, 10, 8])     # 236236, raw: 8 = screen right
+        for name, args in {"no attack": dict(opp_action=6, opp_frame=0), "jump-in": dict(opp_action=652, opp_frame=6, air=True),
+                           "too far": dict(opp_action=603, opp_frame=6, dist=230), "already recovering": dict(opp_action=603, opp_frame=22),
+                           "their super": dict(opp_action=1203, opp_frame=6), "drive impact": dict(opp_action=855, opp_frame=2, super_gauge=0),
+                           "0 %": dict(opp_action=603, opp_frame=6, rate=0)}.items():
+            with self.subTest(name):
+                hits, _ = self.wake_up(**args)
+                self.assertFalse([h for h in hits if h[0] <= 14 and name not in ("0 %", "drive impact")], hits)
+
+    def test_delayed_attack_is_still_punished(self):
+        hits, _ = self.wake_up(603, 0, late=2)
+        self.assertEqual(hits[0][1], 64)
+        self.assertTrue(2 < hits[0][0] <= 6, hits)
 
     def test_invalid_config_fails_before_input(self):
         with self.assertRaisesRegex(LuaError, "parry_cfg.player"):

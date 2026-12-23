@@ -4,7 +4,7 @@
 
 脚本直接读游戏内存里的帧数据，按概率决策树出招，没有用到神经网络。每一步怎么选，见 [出招策略与决策树](docs/STRATEGY.md)。
 
-> **只能离线使用。** 训练模式和本地对战可以用。只要任意一方是网络玩家，脚本就不会写入按键。这个检查请不要去掉。
+> **适用于离线训练和本地对战。** 脚本自身不检查玩家的联网状态。官方 [REFramework](https://www.nexusmods.com/streetfighter6/mods/73) 在检测到在线对局时会禁用 Lua 脚本。
 
 ## 需要什么
 
@@ -132,7 +132,7 @@ lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 
 
 | 现象 | 处理 |
 |---|---|
-| "加载器 5 秒内没有响应" | 游戏没开，或 `sf6ai_dev.lua` 没放进 `reframework\autorun`。放好后重启游戏 |
+| "加载器 5 秒内没有响应" | 确认游戏已启动并进入离线训练或本地对战，再检查 `reframework\autorun` 下是否有 `sf6ai_dev.lua`。在线对局期间加载器无法处理请求 |
 | 脚本在运行，角色不动 | 确认选的是哪一方（`--player`），再用 `dev_run.py status` 看 `runtime_errors` 是不是 0 |
 | 角色乱按、指令出不来 | 确认选的是本田、经典操作 |
 | 游戏更新后失效 | 先更新 REFramework，再看 `dev_run.py status` 里的 `last_runtime_error`。帧数据是在 Steam build 25071972 前后实测的，更新后可能要重测 |

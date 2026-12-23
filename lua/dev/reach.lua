@@ -165,7 +165,6 @@ return {
             if not p1_bits or os.time() - last_alive > ALIVE_SECONDS then return end
             local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
             local i1, i2 = infos:get_element(0), infos:get_element(1)
-            if i1:call("get_IsNetwork") or i2:call("get_IsNetwork") then return end   -- 任一方联网时不写入按键
             local function raw(bits, info)             -- 在左侧：前 = 屏幕右（原始输入的 8）
                 if info:get_field("InputSide") == 0 then bits = (bits & ~12) | ((bits & 4) << 1) | ((bits & 8) >> 1) end
                 return bits

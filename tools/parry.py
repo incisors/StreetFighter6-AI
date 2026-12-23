@@ -91,7 +91,7 @@ def load_neutral():
     with open(NEUTRAL_PATH, encoding="utf-8") as f:
         t = json.load(f)
     for o in t["pokes"] + [t["drive_rush"], t["drive_rush_low"], t["stomp"], t["hyakkan"]]:
-        for k in ("inputs", "hit", "block", "block_low", "far"):
+        for k in ("inputs", "hit", "block", "block_low", "far", "smash", "smash3", "head", "head3"):
             if o.get(k):
                 o[k] = [v for v, n in o[k] for _ in range(n)]
     return {k: t[k] for k in ("pokes", "drive_rush", "drive_rush_low", "stomp", "hyakkan")}
@@ -120,6 +120,11 @@ def describe_combo(line):
     if result.startswith("impact_aa"):
         _, opt, what = result.split("_")
         return (f"  对空：{'站重拳' if opt == 'aahp' else '重头锤'}（对手离落地 {starter_after} 帧、距离 {dist} 时按），"
+                + {"win": "打中", "lose": "被打中", "none": "没打中"}[what] + f"；我的动作 {actions or '-'}")
+    if result.startswith("impact_rev"):
+        _, opt, what = result.split("_")
+        name = {"revsa1": "SA1", "revsa3": "SA3", "revhead": "加强头锤"}[opt]
+        return (f"  凹无敌：{name}（能动后第 {starter_after} 帧按，距离 {dist}），"
                 + {"win": "打中", "lose": "被打中", "none": "没打中"}[what] + f"；我的动作 {actions or '-'}")
     if result.startswith("impact_"):
         _, opt, what = result.split("_")
@@ -191,7 +196,7 @@ def starter_cfg(key):
     return {"action": action, "bits": bits, "contact_at": entry["contact_at"],
             "clips": {b: [v for v, n in entry[b]["inputs"] for _ in range(n)] for b in BRANCH_NAMES if b in entry},
             # 录的时候结果那一帧的停顿帧数（旧片段没记）
-            **{k: [v for v, n in entry[k]["inputs"] for _ in range(n)] for k in ("punish_hp", "punish_mp") if k in entry},
+            **{k: [v for v, n in entry[k]["inputs"] for _ in range(n)] for k in ("punish_hp", "punish_mp", "block_hk", "block_hp") if k in entry},
             "stops": {b: entry[b]["stop"] for b in BRANCH_NAMES if b in entry and "stop" in entry[b]}}
 
 

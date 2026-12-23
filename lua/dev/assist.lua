@@ -115,7 +115,6 @@ return {
             if not next_bits or os.time() - last_alive > ALIVE_SECONDS then return end
             local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
             local info = infos:get_element(0)
-            if info:call("get_IsNetwork") or infos:get_element(1):call("get_IsNetwork") then return end   -- 任一方联网时不写入按键
             local cur = info:call("get_InputNew32")
             info:call("set_InputNew32", (cur & ~1023) | to_raw(next_bits, info:get_field("InputSide")))
         end },

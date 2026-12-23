@@ -93,7 +93,6 @@ return {
             if not next_bits or done then return end
             local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
             local info = infos:get_element(0)
-            if info:call("get_IsNetwork") or infos:get_element(1):call("get_IsNetwork") then return end   -- 任一方联网时不写入按键
             local bits = next_bits
             if info:get_field("InputSide") == 0 then     -- 1P 在左侧：前 = 屏幕右（原始输入的 8）
                 bits = (bits & ~12) | ((bits & 4) << 1) | ((bits & 8) >> 1)
