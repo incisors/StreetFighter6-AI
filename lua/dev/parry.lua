@@ -662,10 +662,10 @@ local function combo_step(cur, was)
         if cur.dist > 125 then clip = c.s.clips.far end
     elseif c.kind == "neu" and result == "hit" and c.poke.drc and cur.drive >= tune.drc_drive and not stock then
         clip, stop = combo_cfg.mp.clips.hit, combo_cfg.mp.stops.hit
-    elseif result == "hit" and c.s ~= combo_cfg.hp and (cur.burn or (not c.kind and not c.jump) or (stock and c.kind) or (c.kind == "neu" and c.poke.drc)) and dry[tostring(c.s.action)] then
+    elseif result == "hit" and c.s ~= combo_cfg.hp and (cur.drive < tune.drc_drive or (not c.kind and not c.jump) or (stock and c.kind) or (c.kind == "neu" and c.poke.drc)) and dry[tostring(c.s.action)] then
         clip, stop = dry_pick(c.s.action, cur.dist), nil                          -- 虚损、精防之后（伤害打折，不值得花 3 格绿冲取消）、有相扑魂，或者斗气不够绿冲取消
-    elseif result == "block" and cur.burn and c.kind ~= "neu" then
-        clip = nil                                                                -- 中拳被防后的绿冲指令投用不了：把控制交回去，按实时正负帧接着打
+    elseif result == "block" and cur.drive < tune.drc_drive and c.kind ~= "neu" then
+        clip = nil                                                                -- 斗气不够（或虚损），中拳被防后的绿冲指令投用不了：把控制交回去，按实时正负帧接着打
     elseif c.kind == "neu" and result == "block" and cur.opp_low then
         clip = c.s.clips.block_low or (roll(tune.block_hands) and clip or nil)         -- 蹲着防：站重脚第二下会从头上过去，换站重拳（中间有空隙：赢站轻拳，输给一点不慢的蹲轻拳）
     end
@@ -833,12 +833,14 @@ end
 
 -- 出一招。adv 不是 nil：上一招刚结束，我早 adv 帧能动。做了返回 true
 local JUMPY = 480          -- 对手跳过之后这么多帧（8 秒）里不出贴身指令投
-local function neu_attack(cur, adv, steal)
+local function neu_attack(cur, adv, steal, sure)          -- sure：只出确反，没有就不出
     local total, list = 0, {}
     if adv and adv > 0 then                        -- 对手能动之前就打得到：确反 / 硬连，挑伤害最高的
         local best
+        local e = entry_of(opponent_type(), cur.opp, false)
+        local far = e and e.proj and cur.dist > 205                   -- 发波的人收招时身子靠后：205 以外重拳够不着（216~239 全挥空）
         for _, o in ipairs(neutral.punish) do
-            if o.contact < adv and cur.dist >= o.min and cur.dist <= o.max and cur.drive >= (o.drive or 0)
+            if not (far and o.s == combo_cfg.hp) and o.contact < adv and cur.dist >= o.min and cur.dist <= o.max and cur.drive >= (o.drive or 0)
                 and (not best or o.damage > best.damage) then best = o end
         end
         if best then
@@ -848,6 +850,7 @@ local function neu_attack(cur, adv, steal)
             return true
         end
     end
+    if sure then return false end
     for _, o in ipairs(neutral.pokes) do
         if cur.dist >= o.min and cur.dist <= o.max and (not adv or steal or o.contact - adv < neu_fast(cur.dist)) then
             total = total + o.weight
@@ -910,6 +913,11 @@ end
 --   近处：重拳 / 中拳等（neu_attack 里的确反表）；240 以外：蓄好力出重头锤，出来后 20 帧（250）~ 31 帧（480）打到；
 --   没蓄力、剩得很长（基本只有超必杀）：裸绿冲中拳，从开始按到打到 39 帧
 local PROJ_FREE = 11
+-- 精防波动后绿冲中拳。绿冲头 10 帧对手冻住，按对手的钟从精防到打到只要 31 帧左右；豪鬼 17~24 帧能动，马上再发波也要 8 帧起手，
+-- 所以正好打在他起手上（2026-12-23 实测 244~306 全中）。绿冲要在精防硬直结束前按、按住不放，晚了会先出一段防御收招，慢 7 帧，撞上波；
+-- 第一下前之前要松开方向（从后下直接推前不算）。
+local PROJ_RUSH = { near = 200, far = 325, pre = {} }
+for _, v in ipairs({ { 0, 2 }, { 4, 2 }, { 0, 2 }, { 292, 10 }, { 8, 8 }, { 40, 4 } }) do for _ = 1, v[2] do PROJ_RUSH.pre[#PROJ_RUSH.pre + 1] = v[1] end end
 local function proj_turn(cur)
     local since = tick - atk.t0 - atk.contacts[#atk.contacts]
     local wait = atk.each:sub(-1) == "P" and PROJ_FREE - since or 0       -- 我还有几帧能动
@@ -925,6 +933,11 @@ local function proj_turn(cur)
         return true
     end
     local dr = neutral.drive_rush
+    if atk.each:sub(-1) == "P" and wait == 7 and d > PROJ_RUSH.near and d <= PROJ_RUSH.far and cur.drive >= 20000 and roll(tune.proj_rush) then
+        combo = { t = 0, actions = {}, hits = 0, kind = "neu", s = dr.s, poke = dr, pre = PROJ_RUSH.pre, dist = d }
+        combo_step(cur, cur)
+        return true
+    end
     if d > 200 and d <= dr.max and wait <= 7 and cur.drive >= 20000 and left > 39 then
         combo = { t = 0, actions = {}, hits = 0, kind = "neu", s = dr.s, poke = dr, pre = dr.pre, dist = d }
         combo_step(cur, cur)
@@ -1567,6 +1580,14 @@ local function frame_end()
         end
         local char = opponent_type()
         local e = entry_of(char, cur.opp, false)
+        -- 上一个动作没有判定、没收完就变成了飞行道具：它是波的起手，记下最快几帧后出波（豪鬼 903 是 8，按住蓄力能拖到 49）
+        if e and e.proj and was.opp >= 900 and was.opp ~= cur.opp and (was.opp_main or 0) <= 0 and was.frame + 2 < was.opp_margin then
+            local b = entry_of(char, was.opp, true)
+            if not b.shot or b.shot > was.frame + 1 then
+                b.shot = was.frame + 1
+                json.dump_file(DIR .. "parry_table.json", learned)
+            end
+        end
         -- 指令投：原地上跳躲开，然后空中重拳、落地站重拳接连招（要有录好的中拳连招才做）
         -- 不看距离：有的投会冲过来（实测 22 号角色的 CA 从 258 远处抓到过我），离得远时跳一下也没损失
         if e and e.grab and combo_cfg and not rev and roll(tune.jump_grab) then
@@ -1776,12 +1797,19 @@ local function frame_end()
     end
 
     if neutral and atk.proj and not atk.turned and not atk.gone and #pends == 0 and atk.outcome and #atk.contacts >= (atk.plan and #atk.plan or 1)
-        and atk.each:sub(-1) ~= "H" and cur.grd == 0 and cur.dmg == 0 and cur.my_stop == 0 and not cur.opp_air and cur.opp >= attack_min and proj_turn(cur) then
+        and atk.each:sub(-1) ~= "H" and cur.grd == 0 and cur.dmg == 0 and (cur.my_stop == 0 or PERFECT[cur.me]) and not cur.opp_air and cur.opp >= attack_min and proj_turn(cur) then
         finish()
         return
     end
 
     local how = neutral and #pends == 0 and opening(cur, now, threat)
+    -- 波的起手（豪鬼 903）没有判定，看着像空档，其实几帧后就变成波：来得及打断才打，不然准备防
+    local shot = how == "free" and entry_of(atk.char, cur.opp, false)
+    if shot and shot.shot and cur.frame < shot.shot then
+        local left = shot.shot - cur.frame - 1
+        if left > 0 and neu_attack(cur, left, nil, true) then finish() return end
+        how = nil
+    end
     if how then
         local left = cur.opp_margin - cur.frame - 1                      -- 对手收招还剩几帧：够打就直接打
         if how == "free" and cur.opp >= attack_min and left > 0 and not cur.opp_air and neu_attack(cur, left) then
