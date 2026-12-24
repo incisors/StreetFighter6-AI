@@ -1,6 +1,7 @@
 -- parry.lua —— 开发模块：对手出招时替我方防守：拉防打底，知道时机的招卡精防，被投时拆投。由 tools/parry.py 加载。
 --
--- 每个逻辑帧结束时看一次对手；要按的键在下一帧写进我方的输入（方向和中拳中脚由这里决定，其余键照常）。
+-- 每个逻辑帧结束时看一次对手，把要按的键写到 pad_out.txt；tools/parry.py 读到后用虚拟手柄按，不改游戏内存。
+-- 手柄按下到游戏读到固定晚 LAG 帧（2026-12-23 实测 632 次换键里 626 次正好 2 帧），所以所有卡点都提前 LAG 帧决定。
 -- 都用游戏自己的数据（2026-12-13 探测，Steam build 25071972）：
 --   拉防：      对手这一招从头到尾按住防御方向。不知道第几帧打到的招只拉防，不按斗气防御
 --               （按住蓝防的话，对手没打到或者出投，我方都会吃亏）。
@@ -30,8 +31,8 @@
 --   对手的动作结束后，只要我方的 guard_pose_req 还不为 0（游戏认为还有东西威胁到我），就继续按上一招最后按的键。
 --   对手没在出招时出现威胁（远处放的飞行道具飞到跟前），只拉防（后下），不卡精防：不知道它第几帧到。
 --
--- 精防后抢招还要看距离：离对手超过 cfg.combo.range（起手招够得到的距离）就不抢。
--- 精防成功后的连招（cfg.combo，可以没有）：精防那一帧起松开防御，替我方按起手招（连按，直到起手招出来），
+-- 地面打击精防后，按剩余优势帧和距离选能确反的起手招，没有就继续防。
+-- 精防成功后的连招（cfg.combo，可以没有）：暗停末尾预输入起手招，
 -- 然后和 assist.lua 一样看起手招打中 / 被防 / 挥空，放对应的录好的片段。这段时间我方的输入完全由这里决定。
 -- 精防的动作号：486 / 487（按后）、488（按后下）。特征是我方停顿 1 帧、对手不停顿；蓝防 484 / 485 是双方一起停顿。
 -- 488 在画面上确认过是精防（2026-12-13），486 / 487 是按同样的特征推断的。
@@ -68,7 +69,7 @@
 --   指令投抓到后离 286，压不到起身：有 hyakkan 的机会蓄着跳过去重百贯落（对手能动后约 38 帧落下，蹲防挡不住）。
 --   对手在空中：只拉后（对空是下一步的事）。对手倒地：走近，好接着压起身。
 --
--- 防守的选择：每一招抽一次签，精防 / 蓝防 / 普通防御。概率见 data/tuning.json（cfg.tune），对手老出同一招就会涨。
+-- 防守的选择：每一招抽一次签，精防 / 蓝防 / 普通防御。概率见 data/tuning.json（cfg.tune）。
 --
 -- 相扑步抛起之后的后续（cfg.enders，来自 data/enders.json；2026-12-22 逐条让 1P 打过）：
 --   连招里打出 966（相扑步的第二下，把人抛起来）的那一帧，不管前面是哪一套，都改放从 966 第 0 帧录起的后续
@@ -170,8 +171,9 @@ for _, list in pairs(dry) do
         for i, v in ipairs(o.keys) do o.keys[i] = int(v) end
     end
 end
-local attack_min, range, lead = int(cfg.attack_min), int(cfg.range), int(cfg.lead)
-local lead_next = int(cfg.lead_next)   -- 多段招里离上一下不到 4 帧的那一下，提前几帧按
+local LAG = int(cfg.lag)               -- 虚拟手柄比"下一帧就生效"多晚几帧
+local attack_min, range, lead = int(cfg.attack_min), int(cfg.range), int(cfg.lead) + LAG
+local lead_next = int(cfg.lead_next) + LAG   -- 多段招里离上一下不到 4 帧的那一下，提前几帧按
 local blue_only = cfg.blue and true or false                    -- true：不卡时机，对手一动就按住
 local keep_dist = cfg.keep_dist and int(cfg.keep_dist) or nil   -- 自测用：对手没出招时，离得比这个远就替我方往前走
 local oki_w = cfg.oki                                           -- 压起身：{ mp = 权重, throw = , grab = , wait = }；nil = 不压
@@ -196,6 +198,11 @@ if combo_cfg then
         local s = combo_cfg[key]
         if s then
             s.action, s.bits, s.contact_at = int(s.action), int(s.bits), int(s.contact_at)
+            for i, v in ipairs(s.double_hit or {}) do s.double_hit[i] = int(v) end
+            -- 新片段只录到进入 966。换收尾前已送到手柄队列的 LAG 帧也要保持后下蓄力。
+            if s.double_hit then
+                for i = 1, LAG do s.double_hit[#s.double_hit + 1] = BACK | DOWN end
+            end
             for _, clip in pairs(s.clips) do
                 for i, v in ipairs(clip) do clip[i] = int(v) end
             end
@@ -206,20 +213,25 @@ end
 
 if combo_cfg then OKI.mp.lead, OKI.mp.range = OKI_DELAY + combo_cfg.mp.contact_at, combo_cfg.range end
 if combo_cfg and combo_cfg.low then OKI.low.lead = OKI_DELAY + combo_cfg.low.contact_at end
+for _, o in pairs(OKI) do if o.lead then o.lead = o.lead + LAG end end
+for name, o in pairs(IMPACT_OPTS) do if name ~= "guard" then o.lead = o.lead + LAG end end
+AA_HP.lead, AA_HEAD.first, AA_HEAD.last = AA_HP.lead + LAG, AA_HEAD.first + LAG, AA_HEAD.last + LAG
+if combo_cfg then combo_cfg.jump_hp_lead = combo_cfg.jump_hp_lead + LAG end
 math.randomseed(os.time())
-local HP_CANCEL = 147     -- 站重拳打中后能取消的最远距离
+local HP_CANCEL = 147     -- 出拳前估算，命中时按实际判定帧决定能否取消
 local FAR_HP = 200        -- 确反康后裸绿冲：这么远以内接站重拳（punish_hp），再远接站中拳（punish_mp）；重拳离对手 147 以外取消不出相扑步
 -- 差合用的招。near / far：从决定按到打中的帧数（重拳近处第 8~9 帧、远处第 10~11 帧打到，再加按键的 1 帧）；max：没试过的招先按这个距离试
-for _, k in ipairs({ "block_hk", "block_hp" }) do
-    for i, v in ipairs(combo_cfg and combo_cfg.mp[k] or {}) do combo_cfg.mp[k][i] = int(v) end
-    if k == "block_hp" and combo_cfg and combo_cfg.mp[k] then combo_cfg.mp[k].need = 42 end      -- 重拳 > 头锤最多攒到 42 帧，等满 50 就取消不出来（实测 42 帧 8/8 都出）
+if combo_cfg and combo_cfg.mp.block_hp then
+    local clip = combo_cfg.mp.block_hp
+    for i, v in ipairs(clip) do clip[i] = int(v) end
+    clip.need = 42
 end
 local PUNISH = {}
 if cfg.whiff and combo_cfg and combo_cfg.hp then
     for i, v in ipairs(combo_cfg.hp.punish_hp or {}) do combo_cfg.hp.punish_hp[i] = int(v) end
     for i, v in ipairs(combo_cfg.hp.punish_mp or {}) do combo_cfg.hp.punish_mp[i] = int(v) end
-    PUNISH = { { key = "hp", s = combo_cfg.hp, near = 10, far = 12, max = 282 },
-               { key = "cmp", s = { action = 619, bits = 34, contact_at = 7, clips = {}, stops = {} }, near = 8, far = 8, max = 224 } }
+    PUNISH = { { key = "hp", s = combo_cfg.hp, near = 10 + LAG, far = 12 + LAG, max = 282 },
+               { key = "cmp", s = { action = 619, bits = 34, contact_at = 7, clips = {}, stops = {} }, near = 8 + LAG, far = 8 + LAG, max = 224 } }
 end
 -- 绿冲下中脚从按键开始的整串：离 240 以内冲 9 帧就出脚，再远每 7 多冲 1 帧（实测 180~320 打中时都离 90~116）
 local function low_pre(d)
@@ -230,33 +242,40 @@ local function low_pre(d)
 end
 -- 立回。neu：dir / left 这一段往哪走、还剩几帧；t / move 上一次打到对手的时刻和招，fresh = 还没算过正负帧，stun = 对手最后一次还在硬直里的时刻
 local neutral, neu = cfg.neutral, { dir = 0, left = 0, hold = 0, charged = 0, t = 0, stun = 0, down = 0, down_t = 0, jump_t = -9999, jumped = 0 }
-if neutral then
+if combo_cfg then
     local function ints(k) for i, v in ipairs(k or {}) do k[i] = int(v) end return k end
-    for _, o in ipairs(neutral.pokes) do
+    for _, r in ipairs(neutral and neutral.light_routes or {}) do
+        ints(r.keys)
+        if r.finish ~= 919 then r.keys.need = 42 end
+    end
+    local pokes = neutral and neutral.pokes or cfg.counter_pokes or {}
+    for _, o in ipairs(pokes) do
         for _, k in ipairs({ "action", "bits", "contact", "min", "max", "damage" }) do o[k] = int(o[k]) end
         o.s = { action = o.action, bits = o.bits, contact_at = o.contact, clips = { hit = ints(o.hit), block = ints(o.block) }, stops = {} }
-        if o.action == 615 then o.s.bits, o.s.hold = o.bits | BACK, BACK | DOWN end      -- 蹲轻拳：从头到尾按住后下，后面的百贯落 / 头锤才有蓄力
-        for _, k in ipairs({ "hit", "smash", "smash3", "head", "head3" }) do      -- 蹲轻拳这几套蓄力只能凑到 42~49 帧（41 以上必出），等满 50 就取消不出来
+        if o.action == 615 or o.action == 626 then o.s.bits, o.s.hold = o.bits | BACK, BACK | DOWN end
+        for _, k in ipairs({ "smash", "smash3", "head", "head3" }) do      -- 蹲轻拳这几套蓄力只能凑到 42~49 帧（41 以上必出），等满 50 就取消不出来
             if o.action == 615 and o[k] then ints(o[k]).need = 42 end
         end
     end
     -- 只用来确反的重拳：近的直接取消，远的绿冲（同差合）
-    neutral.punish = { { s = combo_cfg.hp, contact = 9, min = 0, max = 140, damage = 2820 },
+    neu.punish = { { s = combo_cfg.hp, contact = 9, min = 0, max = 140, damage = 2820 },
                        { s = combo_cfg.hp, contact = 11, min = HP_CANCEL + 1, max = 240, damage = 2400, drive = 10000 } }
-    for _, o in ipairs(neutral.pokes) do neutral.punish[#neutral.punish + 1] = o end
-    neutral.stomp.min, neutral.hyakkan.frame = int(neutral.stomp.min), int(neutral.hyakkan.frame)
-    ints(neutral.stomp.inputs) ints(neutral.hyakkan.inputs)
-    local d = neutral.drive_rush
-    d.min, d.max, d.drive = int(d.min), int(d.max), int(d.drive)
-    d.pre = ints(d.inputs)
-    d.s = { action = 603, bits = 0, contact_at = 9, clips = { hit = ints(d.hit), block = ints(d.block), block_low = ints(d.block_low) }, stops = {} }
-    -- 绿冲下中脚：打中第 31 帧能动，接站重拳（第 40 帧打中，对手第 41 帧能动），后面就是站重拳那一套。被防我早 2 帧。
-    -- 站重拳要在 147 以内才能取消，所以远处起手要多冲一会儿再出脚（low_pre）；还是打远了就接站中拳 > 重百裂（far）
-    local l = neutral.drive_rush_low
-    l.min, l.max, l.drive, l.own = int(l.min), int(l.max), int(l.drive), true
-    local hit = ints(l.hit)
-    for _, v in ipairs(combo_cfg.hp.clips.hit) do hit[#hit + 1] = v end
-    l.s = { action = 633, bits = 0, contact_at = 8, clips = { hit = hit, far = ints(l.far) }, stops = { hit = 11 } }
+    for _, o in ipairs(pokes) do neu.punish[#neu.punish + 1] = o end
+    if neutral then
+        neutral.stomp.min, neutral.hyakkan.frame = int(neutral.stomp.min), int(neutral.hyakkan.frame)
+        ints(neutral.stomp.inputs) ints(neutral.hyakkan.inputs)
+        local d = neutral.drive_rush
+        d.min, d.max, d.drive = int(d.min), int(d.max), int(d.drive)
+        d.pre = ints(d.inputs)
+        d.s = { action = 603, bits = 0, contact_at = 9, clips = { hit = ints(d.hit), block = ints(d.block) }, stops = {} }
+        -- 绿冲下中脚：打中第 31 帧能动，接站重拳（第 40 帧打中，对手第 41 帧能动），后面就是站重拳那一套。被防我早 2 帧。
+        -- 站重拳要在 147 以内才能取消，所以远处起手要多冲一会儿再出脚（low_pre）；还是打远了就接站中拳 > 重百裂（far）
+        local l = neutral.drive_rush_low
+        l.min, l.max, l.drive, l.own = int(l.min), int(l.max), int(l.drive), true
+        local hit = ints(l.hit)
+        for _, v in ipairs(combo_cfg.hp.clips.hit) do hit[#hit + 1] = v end
+        l.s = { action = 633, bits = 0, contact_at = 8, clips = { hit = hit, far = ints(l.far) }, stops = { hit = 11 } }
+    end
 end
 
 local gBattle = sdk.find_type_definition("gBattle")
@@ -273,14 +292,32 @@ local function my_team()
 end
 
 local log = io.open(DIR .. "parry_log.csv", "w")
-log:write("stage_timer,opp_action,main,known_contact,known_guard,contact_at,guard_seen,press_at,dir,me_before,outcome,my_actions,dist,multi,hits,each,proj,pred,rate\n")
+log:write("stage_timer,opp_action,main,known_contact,known_guard,contact_at,guard_seen,press_at,dir,me_before,outcome,my_actions,dist,multi,hits,each,proj,pred,rate,spacing_streak,wave_lead\n")
 log:flush()
 local combo_log = io.open(DIR .. "parry_combo_log.csv", "w")
-combo_log:write("stage_timer,result,starter_after,actions,combo,starter,dist,ender\n")
+combo_log:write("stage_timer,result,starter_after,actions,combo,starter,dist,ender,route\n")
 combo_log:flush()
 
 -- 记住的表：table[角色 ID 字符串][动作 ID 字符串] = { contact = 实际打到的帧, guard = GuardBit }
 local learned = json.load_file(DIR .. "parry_table.json") or {}
+-- 旧表可能把延迟命中的波记在后出的普通技上。所有模块使用同一份清理后的数据，
+-- 避免只挡住高概率蓝防，却仍用波的逻辑帧来预测普通技、跳过差合或挂入 pends。
+for char, moves in pairs(learned) do
+    if tonumber(char) then
+        for action, e in pairs(moves) do
+            if tonumber(action) and tonumber(action) < 900 then
+                if e.proj then
+                    e.hits, e.skip, e.lead_p, e.miss = nil, nil, nil, nil
+                    if not e.guard or e.contact == 0 then e.contact = nil end
+                    for _, sample in ipairs(e.shots or {}) do
+                        if sample.d == e.reach then e.reach = nil end
+                    end
+                end
+                e.proj, e.shots, e.shot_candidate, e.shot_confirmed, e.shot = nil, nil, nil, nil, nil
+            end
+        end
+    end
+end
 local function entry_of(char, action, create)
     local c = learned[tostring(char)]
     if not c then
@@ -298,9 +335,24 @@ end
 
 -- 记一个飞行道具样本：出招时距离 dist，出招后第 t 帧打到我
 local function add_shot(char, id, dist, t)
+    if id < 900 or t <= 0 then return end
     local e = entry_of(char, id, true)
+    if e.guard or e.grab then return end
+    -- 单次没读到框也可能是动作切换或漏采。只采信不同次出招的两份独立样本。
+    if not e.proj and not e.shot_candidate then
+        e.shot_candidate = { d = dist, t = t }
+        json.dump_file(DIR .. "parry_table.json", learned)
+        return
+    end
+    if e.shot_candidate then
+        e.shot_confirmed = true
+    elseif not e.shot_confirmed then
+        -- 旧表已有 proj 但没有独立确认记录。保留预测样本，重新收集两次证据。
+        e.shot_candidate = { d = dist, t = t }
+    end
     e.proj = true
-    e.shots = e.shots or {}
+    e.shots = e.shots or { e.shot_candidate }
+    if e.shot_confirmed then e.shot_candidate = nil end
     for i = #e.shots, 1, -1 do                     -- 同一个距离只留最新的
         if math.abs(e.shots[i].d - dist) <= 2 then table.remove(e.shots, i) end
     end
@@ -322,11 +374,15 @@ local function predict(e, dist)
     if #s >= 3 and hi - lo <= 1 then return hi end
     local i = 1                                   -- s[i] 是距离不小于 dist 的第一个样本
     while i <= #s and s[i].d < dist do i = i + 1 end
-    local a, b                                     -- 用哪两个样本连线
-    if i > 1 and i <= #s then a, b = s[i - 1], s[i]
-    elseif #s >= 2 and i == 1 then a, b = s[1], s[2]
-    elseif #s >= 2 then a, b = s[#s - 1], s[#s] end
-    if a and b.d - a.d >= 10 then
+    -- 外推时跳过太近的重复测量。比如 275、297、300 推算 328，用 275 和 300。
+    local left, right = math.max(1, i - 1), math.min(i, #s)
+    if i == 1 then
+        while right < #s and s[right].d - s[left].d < 10 do right = right + 1 end
+    elseif i > #s then
+        while left > 1 and s[right].d - s[left].d < 10 do left = left - 1 end
+    end
+    local a, b = s[left], s[right]
+    if b.d - a.d >= 10 then
         return a.t + (b.t - a.t) * (dist - a.d) / (b.d - a.d)
     end
     local near = s[math.min(i, #s)]                -- 连不了线：距离差不多的样本直接用
@@ -343,7 +399,7 @@ local next_bits = nil     -- 下一帧要写进我方输入的按键（归一化
 local pends = {}          -- 还在路上的飞行道具：对手放完又出了新招，剩下几下在这里单独卡
 local frozen = false      -- 这一帧世界是不是冻结着
 local pend_bits = nil     -- 为了它们下一帧要按的键；有的话盖过 next_bits
-local input_mask = 15     -- 写的时候覆盖我方输入的哪些位：15 = 只管方向，1023 = 方向和攻击键全管（连招时）
+local input_mask = 15     -- 15 = 平时（走位、防守）；1023 = 正在出招、搓指令，别的按键不能插进来
 local combo = nil         -- 精防后正在打的连招
 local opp_strike = false  -- 对手当前这个动作里出现过打击框
 local last_opp = nil      -- 对手的上一个动作：{ id, strike }
@@ -351,7 +407,7 @@ local idle = 0            -- 自测：双方连续站着不动的帧数
 local oki = nil           -- 对手这一次起身：{ T = 它能动的那一帧, opt = 选的哪一种, done = 已经试过了 }
 local launched, last_timer = false, 0   -- 这一回合抛起过没有；上一帧的回合计时（变小了就是新回合）
 local stock = false       -- 我方有没有存着强化
-local wh = nil            -- 对手当前这一招，差合用：{ id, act, free, strike, touched, tried }
+local wh = nil            -- 对手当前这一招，跟踪打击框，供差合和距离学习共用
 local okiplay = nil       -- 正在按投 / 指令投：{ opt, k, actions, T, dist }
 local evade = nil         -- 正在跳起来躲指令投：{ phase = "jump" / "air" / "land", t, actions }
 local impact = nil        -- 对手这一次迸放：{ opt = 选的应对, at = 生效动作想在第几帧出现, done = 已经出手了 }
@@ -362,12 +418,26 @@ local last_alive, render = 0, 0
 
 local function finish(a)
     a = a or atk
+    -- 单次猜测不改变招式类型。重复观察到同一动作内两次独立接触才持久化多段。
+    if a.contacts and #a.contacts >= 2 then
+        local e = entry_of(a.char, a.first_id, true)
+        if not e.multi and not e.multi_candidate then
+            e.multi_candidate = true
+            json.dump_file(DIR .. "parry_table.json", learned)
+        else
+            e.multi, e.multi_candidate = true, nil
+        end
+    end
     -- 多段：记下这次每一下打到我的帧，总是用最新的一次。
     -- 每一下第几帧打到取决于我方当时的状态（实测春丽 1215：按住防是 95/98/101/104…；第一下精防后松开，98 那一下碰不到我，
     -- 下一下变成 102）。所以要用"上次按这个打法实际打到的帧"，一次次修正：每次能多对上一下。
     -- 离得远时第一下打不到（本田的百贯落：188 以外第 10 帧那下常常碰不到，只有第 38 帧落下来的那下）：记下从多远起会这样
     if a.contacts and a.contacts[1] then
         local e = entry_of(a.char, a.first_id, true)
+        if #a.contacts == 1 and (e.multi_candidate or e.interrupted) and not a.cut and not a.proj and a.guard_seen then
+            e.multi_candidate, e.interrupted = nil, nil
+            json.dump_file(DIR .. "parry_table.json", learned)
+        end
         if e.hits and #e.hits >= 2 and not e.proj then
             if math.abs(a.contacts[1] - e.hits[2]) <= 2 and a.contacts[1] - e.hits[1] >= 8 then
                 e.skip = math.min(e.skip or 9999, a.dist)
@@ -376,7 +446,7 @@ local function finish(a)
     end
     -- 只在这次不比记着的那次差时才更新（比的是开头连续精防了几下），免得一次状态不对的尝试（比如开头我方还在硬直里）
     -- 把已经学好的帧冲掉。连续 3 次都更差，说明记着的不适用了（比如距离变了），就换成最新的。
-    if a.contacts and #a.contacts >= 2 then
+    if a.contacts and #a.contacts >= 2 and entry_of(a.char, a.first_id, true).multi then
         local e = entry_of(a.char, a.first_id, true)
         local p = #((a.each or ""):match("^P*"))
         if a.cut and e.hits and #a.contacts < #e.hits then
@@ -388,53 +458,96 @@ local function finish(a)
         end
         json.dump_file(DIR .. "parry_table.json", learned)
     end
-    log:write(string.format("%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%s,%d,%s,%s,%s,%s\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
+    log:write(string.format("%s,%d,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%d,%s,%d,%s,%s,%s,%s,%s,%s\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
         a.first_id, tostring(a.main), tostring(a.known_contact), tostring(a.known_guard), tostring(a.contact_at),
         tostring(a.guard_seen), tostring(a.press_at), tostring(a.dir), tostring(a.me_before), a.outcome or "none",
         table.concat(a.my_actions, ">"), a.dist, tostring(a.multi), a.hits, a.each or "", tostring(a.proj),
-        tostring(a.proj and a.plan and a.plan[1] or nil), tostring(a.rate)))
+        tostring(a.proj and a.plan and a.plan[1] or nil), tostring(a.rate), tostring(a.spacing_streak), tostring(a.wave_lead)))
     log:flush()
     if a == atk then atk = nil end
 end
 
 local function combo_end(result)
-    combo_log:write(string.format("%s,%s,%s,%s,%d,%s,%s,%s\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
+    combo_log:write(string.format("%s,%s,%s,%s,%d,%s,%s,%s,%s\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
         result, tostring(combo.starter_after), table.concat(combo.actions, ">"), combo.hits,
-        tostring(combo.s and combo.s.action), tostring(combo.dist), tostring(combo.ender)))
+        tostring(combo.s and combo.s.action), tostring(combo.dist), tostring(combo.ender), tostring(combo.route)))
     combo_log:flush()
     combo = nil
 end
 
+-- 中拳命中后到 966 打完的追加伤害（不含起手），以及 966 之后的伤害。
+-- 进入 966 的帧只有 965 打过，算剩余时要再加一次 drop。精防用单独的实测样本。
+local ko = {
+    single = { base = 1679, drop = 236, hits = 5, extra = {
+        hyaku = 714, head = 765, phands_head = 1139, spirit_sa1 = 1146, hands_sa1 = 1443,
+        sa2 = 1453, head_sa3 = 2765, phands_head_sa3 = 3139, dr2_hands = 1161 } },
+    perfect = { base = 832, drop = 116, hits = 5, extra = { hyaku = 350 } },
+    -- 017 训练实测。双冲打完上掀共 3115；各收尾独立量追加伤害，不能把 SA 按普通技同比缩放。
+    double = { base = 2415, drop = 168, hits = 7, cancel = 88, extra = {
+        head = 510, spirit_sa1 = 804, hands_sa1 = 1005,
+        sa2 = 1140, hands_sa3 = 2405, head_sa3 = 2510,
+        phands_head = 678, phands_head_sa3 = 2678 } },  -- rec_1797152525_001，强化百裂 > 头锤 > SA3，整套 5793
+}
+
+function ko.wall(cur)
+    return cur.opp_x > cur.me_x and STAGE - cur.opp_x or STAGE + cur.opp_x
+end
+
+function ko.available(e, cur, drive, profile, at_contact)
+    local wall_limit = e.wall or 9999
+    if profile == ko.double and opponent_type() == 17 then
+        -- 两次绿冲会把对手推到版边。分别用起手和 966 时的实测墙距，不能把起手上限沿用到收尾。
+        if e.name == "sa2" and not stock then
+            wall_limit = at_contact and cur.dist <= 117 and 648 or 272  -- 第 116834 帧
+        elseif e.name == "phands_head_sa3" then
+            wall_limit = at_contact and 549 or 158                     -- 第 119174 帧
+        end
+    end
+    return not e.ground and (e.name ~= "hands_sa3" or profile == ko.double)
+        and (profile ~= ko.double or profile.extra[e.name] ~= nil)
+        and cur.super >= e.super * 10000 and drive >= e.drive
+        and (e.stock == nil or e.stock == stock) and ko.wall(cur) <= wall_limit
+end
+
 -- 抛起之后接哪一种。先挑出现在做得到的：SA 槽、斗气够（drive 是至少要有的量，绿冲取消不够 3 格会虚损），强化对得上，
 -- 对手离背后的版边不超过 wall（有的后续只有版边接得上：百裂会把人推远，版中 SA1 打空）。
---   能打死：用 SA 槽最少的，一样多就用斗气最少的（为了打死可以虚损），再一样就用表里靠前的（百贯落在头锤前面）。
+--   能打死：先省 SA、再省斗气。双冲已经虚损，同消耗优先伤害更高的实测收尾。
 --   打不死：SA 不用。没有相扑魂、对手血量不少于 charge_vital、斗气 1 格以上（正好 1 格会虚损）时，有 charge 的机会攒一个：
 --   裸绿冲中拳 > 派生（670）> 派生打中时按下+重脚，直接转成下下脚（976 / 977）。我早 13 帧能动，能接着压起身；
 --   单独搓下下脚（974 / 975）要等派生收完，反而对手早 6 帧；
 --   否则版中用表里第一个（百贯落，打完离对手 114，能接着压起身；头锤打完离 319），版边用不花资源里伤害最高的。
 -- 伤害是不打折时量的（近处重拳起手，后续 8 折）。965 那一下的折扣 q 是 1 时后续就是 8 折，否则比 q 再少约 1 折。
-local function pick_ender(cur, drop, first)       -- 精防后的连招也走这里：绿冲收尾只在能打死时才会选到
+local function pick_ender(cur, drop, first, c, hits)
     local q = drop / DASH_DAMAGE
     local scale = q > 0.95 and 1 or math.max(q - 0.1, 0.1) / 0.8
-    local vital = demo_vital or cur.opp_vital
-    local wall = cur.opp_x > cur.me_x and STAGE - cur.opp_x or STAGE + cur.opp_x
-    local best, charge, corner = nil, nil, enders[1]
+    local vital = demo_vital or cur.opp_vital - (c.sim_offset or 0)
+    local wall = ko.wall(cur)
+    local p = c.profile
+    if p and (p.drop ~= drop or hits ~= p.hits - 1) then p = nil end
+    local best, charge, corner, best_extra = nil, nil, enders[1], 0
     for _, e in ipairs(enders) do
-        if not e.ground and cur.super >= e.super * 10000 and cur.drive >= e.drive and (e.stock == nil or e.stock == stock) and wall <= (e.wall or 9999) then
+        if ko.available(e, cur, cur.drive, p) then
             if cfg.ender == e.name then return e, false end          -- 自测：指定一种
+            local extra = p and p.extra[e.name] or (not p and e.damage * scale)
             if e.charge then charge = e
-            elseif drop + e.damage * scale >= vital
-                and (not best or e.super < best.super or (e.super == best.super and e.drive < best.drive)) then best = e end
+            elseif extra and drop + extra >= vital and (not p or ko.reliable(c, c.route .. "/" .. e.name))
+                and (not best or e.super < best.super or (e.super == best.super and (e.drive < best.drive
+                    or (p == ko.double and e.drive == best.drive and extra > best_extra)))) then
+                best, best_extra = e, extra
+            end
             if e.super == 0 and e.drive == 0 and e.damage > corner.damage then corner = e end
         end
     end
-    if best then return best, true end
+    if best then
+        if p and vital > drop then c.finish = best.name end
+        return best, true
+    end
     if charge and vital >= tune.charge_vital and roll(first and tune.charge_first or tune.charge) then return charge, false end
     return wall <= CORNER and corner or enders[1], false
 end
 
--- 起手招出来了没有：存着强化时站重拳是 606、蹲中脚是 634
-local STOCK_ACTION = { [605] = 606, [633] = 634 }
+-- 存着相扑魂时，站重拳、蹲轻脚和蹲中脚的动作号都会变。
+local STOCK_ACTION = { [605] = 606, [626] = 629, [633] = 634 }
 local function is_starter(a, s) return a == s.action or a == STOCK_ACTION[s.action] end
 
 -- 精防之后每帧调用：先连按起手招，起手招出来后等结果，再放片段。
@@ -468,7 +581,7 @@ local function charged(clip)
             local j, n = i - 1, 0
             while j > 0 and clip[j] & DOWN == 0 and i - j <= 3 do j = j - 1 end
             while j > 0 and clip[j] & DOWN ~= 0 do j, n = j - 1, n + 1 end
-            return n + (j == 0 and neu.down or 0) >= (clip.need or tune.charge_need)
+            return n + (j == 0 and neu.down_t == tick and neu.down or 0) >= (clip.need or tune.charge_need)
         elseif clip.need and v & 14 == 4 then                              -- 蹲轻拳 > 头锤：到按前为止一共拉了几帧后
             return i - 1 + neu.hold >= clip.need
         end
@@ -496,6 +609,341 @@ local function charge_check(c, cur)
     return need - held <= CHARGE_WAIT and "wait" or "no"
 end
 
+-- 片段从第 2 个键开始放。手柄晚 LAG 帧到，所以要在开头省掉 LAG 帧，后面才和录的时候对齐：先省开头什么都不按的帧，
+-- 不够再从按住不变的地方各省一帧。不能直接跳过开头：站重拳打中的片段一上来就是搓招，跳过就丢了"下"。
+local squeezed = {}
+local function squeeze(keys)
+    if squeezed[keys] then return keys end
+    squeezed[keys] = true
+    local head, left, i = {}, LAG, 2
+    while left > 0 and i <= #keys do
+        if keys[i] == 0 and #head == 0 or keys[i] == keys[i + 1] then left = left - 1 else head[#head + 1] = keys[i] end
+        i = i + 1
+    end
+    if left > 0 then return keys end
+    for k, v in ipairs(head) do keys[1 + LAG + k] = v end
+    return keys
+end
+
+-- 站 / 蹲 / 走、没被打到的防御架势可以直接动。出招后看输入到达时是否已收招，
+-- 包括必杀和 SA。受击、倒地、起身等动作不能仅凭动画帧数放行。
+local function can_act(cur)
+    if cur.dmg > 0 or cur.grd > 0 or cur.my_stop > 0 or cur.me_air then return false end
+    return is_free(cur.me) or (cur.me >= 150 and cur.me <= 179) or (cur.me >= 600 and cur.ready)
+end
+
+-- 我方进攻数据单独存放，避免与对手同号动作的 reach / pun 混用。
+local offense = { walks = {} }
+function offense.stats(char)
+    learned.offense = learned.offense or {}
+    local key = tostring(char)
+    local t = learned.offense[key] or {}
+    -- REFramework 会把空表写成 null，重载时两个分支都要单独补齐。
+    t.hp, t.drc = t.hp or {}, t.drc or {}
+    learned.offense[key] = t
+    return t
+end
+
+function offense.band(d)
+    return tostring(int(d) // 10 * 10)
+end
+
+-- 同一条路线在不同距离、姿势、相扑魂和起手补正下分开学。上掀前断连和收尾失误分开记。
+function ko.reliable(c, part)
+    if not c.routes then return true end
+    local b = c.routes[c.bucket .. part]
+    return not b or b.fail < 2 or b.ok >= 3 * b.fail
+end
+
+function ko.record(c, part, ok)
+    local key = c.bucket .. part
+    local b = c.routes[key] or { ok = 0, fail = 0 }
+    if ok then b.ok = b.ok + 1 else b.fail = b.fail + 1 end
+    c.routes[key] = b
+    json.dump_file(DIR .. "parry_table.json", learned)
+end
+
+-- 按真实掉血和连续段数记结果，片段按完后仍跟踪到结算。SA3 演出中同一段会多次扣血。
+function ko.observe(cur, was)
+    local c = ko.pending
+    if not c then return end
+    if cur.opp_vital > was.opp_vital or tick - c.started > 1200 then ko.pending = nil return end
+    local hits = my_team():get_field("mComboCount")
+    local won = cur.opp_vital <= (c.sim_offset or 0) or cur.opp_vital == 0
+    local broken = hits < c.last_hits or cur.opp_grd > was.opp_grd or cur.vital < was.vital
+    c.last_hits = hits
+    if c.light then
+        -- 头槌早晚命中伤害不同，以收尾动作和连续段数确认，不能用预计伤害判断断连。
+        local complete = hits >= c.light.hits and cur.me == c.light_finish
+        if won or broken or complete then
+            ko.record(c, c.route, won or (complete and not broken))
+            ko.pending = nil
+        end
+        return
+    end
+    if not c.base_done and (won or broken or cur.opp_vital <= c.goal) then
+        ko.record(c, c.route, won or not broken)
+        c.base_done = true
+    end
+    if won or broken or (c.base_done and not c.finish) then
+        if c.finish and c.base_done and (won or cur.opp_vital <= c.goal) then
+            ko.record(c, c.route .. "/" .. c.finish, won)
+        end
+        ko.pending = nil
+    end
+end
+
+function ko.double_range(cur)
+    -- 017：版中 966 > 981 > 1200，版边另有百裂接 SA1。具体收尾由 ko.available 再查墙距。
+    if stock and ko.wall(cur) > (opponent_type() == 17 and 549 or 50) then return false end
+    -- 玛丽莎贴身时接触距离就有 84～85，普通重拳与有魂重拳分开取实测范围。
+    if opponent_type() == 17 then return cur.dist <= (stock and 85 or 162) end
+    return cur.dist <= (stock and 80 or 95)
+end
+
+function ko.route_stats(c, cur, damage)
+    local t = offense.stats(opponent_type())
+    t.routes = t.routes or {}
+    c.routes = t.routes
+    c.bucket = table.concat({c.s.action, damage, offense.band(cur.dist), cur.opp_low and "low" or "stand",
+        stock and "stock" or "plain", ko.wall(cur) <= 50 and "wall" or "mid", ""}, "/")
+end
+
+-- 两点、三点都包含起手。先排除够不到、蓄力不够或经常断连的选项，再比后续伤害。
+-- 确反选起手时也用同一张表；第一击真正打中时重算距离、站蹲和蓄力。
+function ko.light_pick(cur, c)
+    local best, damage = nil, 0
+    for _, r in ipairs(neutral.light_routes or {}) do
+        local limit = cur.opp_low and r.low_max or r.max
+        if opponent_type() ~= 12 then limit = math.min(limit, r.count == 3 and 88 or 116) end
+        if limit > 0 and cur.dist <= limit and charged(r.keys) and ko.reliable(c, r.name) then
+            local early = cur.opp_low and r.early_low and cur.dist <= r.early_low
+            local extra = stock and r.stock_extra or early and r.early_extra or r.extra
+            if extra > damage then best, damage = r, extra end
+        end
+    end
+    return best, damage
+end
+
+function ko.plan(c, cur, was, hits, clip, stop)
+    local action = c.s.action
+    if (action == 615 or action == 626) and (c.kind == "neu" or c.pp) and neutral and not c.pre then
+        if hits ~= 1 or cur.opp_air or not is_starter(cur.me, c.s) or cur.opp_vital >= was.opp_vital then return nil end
+        ko.route_stats(c, cur, was.opp_vital - cur.opp_vital)
+        local r = ko.light_pick(cur, c)
+        if not r then
+            -- 单次蹲轻拳可以取消轻百裂，蹲轻脚在距离 83 和 123 均未取消，留空收手。
+            return cur.dist <= c.poke.max and c.s.clips.hit or nil
+        end
+        c.light, c.route = r, r.name
+        -- 强化轻百裂 924 转 938 时相扑魂已经消耗，按起手时的状态认收尾。
+        c.light_finish = stock and r.stock_finish or r.finish
+        c.started, c.last_hits, ko.pending = tick, hits, c
+        return r.keys
+    end
+    local demo_double = cfg.demo_double and c.kind == "demo"
+    if action ~= 603 and action ~= 619 or hits ~= 1 or c.jump or c.pre or cur.opp_air
+        or cur.me ~= action or (not demo_double and (demo_vital or cfg.ender)) then return clip, stop end
+    local damage = was.opp_vital - cur.opp_vital
+    local normal = action == 603 and 700 or 600
+    local pp = damage == normal * 0.6 and not c.kind
+    if not pp and damage ~= normal and damage ~= normal * 1.2 then return clip, stop end
+    local left = cur.opp_vital - (c.sim_offset or 0)
+    if left <= 0 then return nil end
+    ko.route_stats(c, cur, damage)
+    local function take(name, keys, pause, extra, profile)
+        c.route, c.profile, c.goal = name, profile, cur.opp_vital - extra
+        c.started, c.last_hits, ko.pending = tick, hits, c
+        return keys, pause
+    end
+    local mp = combo_cfg.mp
+    local double_ok = mp.double_hit and action == 603 and damage == 700 and not cur.opp_low
+        and cur.drive >= 60000 and ko.double_range(cur)
+    if demo_double and double_ok then
+        return take("double", mp.double_hit, mp.stops.double_hit, ko.double.base, ko.double)
+    end
+    -- 先尝试不花资源的真连，不能用连轻拳的距离上限去估算远处推炮掌。
+    local fallback, fallback_damage
+    for _, o in ipairs(dry[tostring(action)] or {}) do
+        local extra = ({ link = 1700, palm = 1280, hands = 1200 })[o.route]
+        if extra and cur.dist <= o.max and ko.reliable(c, o.route) then
+            if pp then extra = extra // 2
+            elseif o.hands and stock and cur.dist <= 116 then
+                -- 蹲姿中头槌：017 的玛丽莎和 018 的 12 号都在动作帧 12 追加 700。
+                -- 其余角色按较晚命中的 550 估算。
+                local char = opponent_type()
+                extra = cur.opp_low and char ~= 17 and char ~= 12 and 2190 or 2340
+            end
+            if extra >= left then return take(o.route, o.keys, nil, extra) end
+            if not fallback or o.keys == clip then fallback, fallback_damage = o, extra end
+        end
+    end
+    local single = pp and ko.perfect or ko.single
+    local function lethal(p, drive, route)
+        if left <= p.base then return true end
+        for _, e in ipairs(enders) do
+            local extra = p.extra[e.name]
+            if extra and p.base + extra >= left and ko.available(e, cur, drive, p, true)
+                and ko.reliable(c, route .. "/" .. e.name) then return true end
+        end
+        return false
+    end
+    local range_ok = cur.dist <= (action == 603 and 162 or 181)
+    local can_rush = range_ok and cur.drive >= 30000 and ko.reliable(c, "drc")
+    if can_rush and lethal(single, cur.drive - 30000, "drc") then
+        return take("drc", mp.clips.hit, mp.stops.hit, single.base, single)
+    end
+    -- 第二次取消会虚损。单冲不能斩杀且双冲有合适的收尾才用。
+    if double_ok and ko.reliable(c, "double") and lethal(ko.double, 0, "double") then
+        return take("double", mp.double_hit, mp.stops.double_hit, ko.double.base, ko.double)
+    end
+    if can_rush and clip == mp.clips.hit then
+        return take("drc", clip, stop, single.base, single)
+    end
+    if fallback then return take(fallback.route, fallback.keys, nil, fallback_damage) end
+    return nil
+end
+
+-- 按起手距离、站蹲和有无强化分开。只用晚命中判断距离风险，输入失误不缩短射程。
+function offense.hp_key(d, low, powered)
+    return (powered and "606" or "605") .. (low and "_low_" or "_stand_") .. offense.band(d)
+end
+
+function offense.late(cur)
+    local t = offense.stats(opponent_type()).hp[offense.hp_key(cur.dist, cur.opp_low, stock)]
+    return t and t.late >= 2 and t.late >= 2 * t.early
+end
+
+function offense.hp_result(c, cur)
+    if not c.hp_key then return end
+    local hp = offense.stats(opponent_type()).hp
+    local b = hp[c.hp_key] or { early = 0, late = 0, cancel = 0, failed = 0 }
+    hp[c.hp_key] = b
+    if cur.me_frame <= 9 then
+        b.early = b.early + 1
+        offense.pending_hp = { bucket = b, action = cur.me, tick = tick }
+    else
+        b.late = b.late + 1
+        json.dump_file(DIR .. "parry_table.json", learned)
+    end
+end
+
+function offense.grab_rate(cur)
+    local rate = neu.jumped == 0 and tune.drc_grab or neu.jumped == 1 and tune.drc_grab_jump1 or tune.drc_grab_jump2
+    local wall = STAGE - (cur.opp_x > cur.me_x and cur.opp_x or -cur.opp_x)
+    local corner = wall <= 12
+    if cur.dist > (tune.drc_limit or 150) then return 0 end
+    local b = offense.stats(opponent_type()).drc[offense.band(cur.dist)]
+    if b and b.far >= 2 and b.far > b.hit and (b.min_miss or 0) > (b.max_hit or 0) then return 0 end
+    if not corner and cur.dist > (tune.drc_safe or 130) then
+        local walks = 0
+        for _, w in ipairs(offense.walks) do if w then walks = walks + 1 end end
+        if walks >= 2 and walks * 2 >= #offense.walks then return 0 end
+        if walks > 0 or (b and b.walk_miss > 0) then rate = rate / 2 end
+    end
+    return rate
+end
+
+function offense.finish_grab(g, result)
+    offense.grab = nil
+    local stats = offense.stats(g.char).drc
+    local key = offense.band(g.dist)
+    local b = stats[key] or { hit = 0, far = 0, walk_miss = 0 }
+    stats[key] = b
+    b[result] = (b[result] or 0) + 1
+    if result == "hit" then b.max_hit = math.max(b.max_hit or 0, g.gap) end
+    if result == "far" then b.min_miss = math.min(b.min_miss or g.gap, g.gap) end
+    if result == "jump" then neu.jumped = neu.jumped + 1 end
+    if result == "hit" or result == "far" or result == "walk_miss" then
+        table.insert(offense.walks, g.walk == true)
+        if #offense.walks > 8 then table.remove(offense.walks, 1) end
+    end
+    json.dump_file(DIR .. "parry_table.json", learned)
+    combo_log:write(string.format("%d,drc_%s,%d,,0,603,%d,nil\n", last_timer, result, g.gap, g.dist))
+    combo_log:flush()
+end
+
+-- 立回片段可能在投判定前结束，独立跟踪到 993 的判定。只观察防御硬直结束后的实际后走。
+function offense.observe(cur, was, opponent)
+    local h = offense.pending_hp
+    if h and (cur.me ~= h.action or tick - h.tick > 70) then
+        local k = cur.me == 959 and "cancel" or "failed"
+        h.bucket[k] = h.bucket[k] + 1
+        offense.pending_hp = nil
+        json.dump_file(DIR .. "parry_table.json", learned)
+    end
+    local g = offense.grab
+    if not g then return end
+    if not g.gap then
+        if cur.me == 500 then g.rushed = true end
+        if g.rushed and cur.me == 993 and was.me == 500 then
+            g.gap = cur.dist
+        elseif tick - g.tick > 60 or cur.dmg > was.dmg or (g.rushed and cur.me ~= 500) then
+            offense.grab = nil
+        end
+        return
+    end
+    if cur.me == 994 or cur.me == 996 then offense.finish_grab(g, "hit") return end
+    if cur.opp_air or (cur.opp >= 33 and cur.opp <= 39) then g.jump = true end
+    if cur.opp >= 600 then g.attack = true end
+    if cur.opp_grd == 0 and (cur.opp == 13 or cur.opp == 519 or cur.opp == 521)
+        and (cur.opp_x - was.opp_x) * (cur.opp_x > cur.me_x and 1 or -1) > 0 then g.walk = true end
+    if cur.me ~= 993 or cur.me_frame >= 5 then
+        local reason = g.jump and "jump" or (cur.dmg > was.dmg or cur.me ~= 993) and "interrupted"
+            or cur.opp_grd > 0 and "early" or (opponent:get_field("muteki_time") > 0 or opponent:get_field("catch_muteki") > 0) and "immune"
+            or g.attack and "attack" or g.walk and "walk_miss" or (is_free(cur.opp) and g.gap >= 120) and "far" or "unknown"
+        offense.finish_grab(g, reason)
+    end
+end
+
+-- contact 从动作第 0 帧起算。与对方恢复同帧接触已经可以被防住。
+function neu.best_punish(cur, adv, perfect)
+    if not adv or adv <= 0 then return end
+    local best, best_damage = nil, -1
+    local e = entry_of(opponent_type(), cur.opp, false)
+    local far = e and e.proj and cur.dist > 205
+    for _, o in ipairs(neu.punish) do
+        local hp = o.s == combo_cfg.hp
+        if o.s and o.contact < adv and cur.dist >= o.min and cur.dist <= o.max and cur.drive >= (o.drive or 0)
+            and not (hp and (far or (perfect and cur.dist > combo_cfg.hp_range) or (o.contact == 9 and offense.late(cur)))) then
+            local damage = o.damage
+            if neutral and (o.action == 615 or o.action == 626) then
+                local first, candidate = o.action == 615 and 300 or 200, { s = o.s }
+                ko.route_stats(candidate, cur, first)
+                local route, extra = ko.light_pick(cur, candidate)
+                if route then damage = first + extra end
+            end
+            if damage > best_damage then best, best_damage = o, damage end
+        end
+    end
+    return best
+end
+
+-- 录像 037、089：暗停归零时对手动作帧未推进，本田仍有 1 帧停顿，再过 2 帧起手。
+-- 暗停期间能提前送手柄输入，晚决定时只扣没被暗停覆盖的输入延迟。
+function neu.perfect_start(c, cur)
+    next_bits = BACK | DOWN
+    if cur.freeze > 1 + LAG then return end
+    if not c.s then
+        local delay = math.max(cur.my_stop + 1, 1 + LAG - cur.freeze)
+        local adv = cur.opp_margin - cur.frame - delay
+        local best = cur.opp_margin > 0 and cur.opp >= attack_min and #pends == 0
+            and neu.best_punish(cur, adv, true)
+        combo_log:write(string.format("%s,pp_turn,%d,%d,0,%s,%d,nil,nil\n",
+            tostring(last_timer), adv, cur.opp, tostring(best and best.s.action or 0), cur.dist))
+        combo_log:flush()
+        if not best then combo = nil return end
+        c.poke, c.dist, c.pp = best, cur.dist, true
+        c.s = best.action == 603 and combo_cfg.mp or best.s
+        c.start_at = tick + cur.freeze + delay
+    end
+    -- 只发一次按键。错过预定起手帧后不再重按慢招。
+    if tick >= c.start_at then combo_end("no_starter") return end
+    if tick + 1 + LAG <= c.start_at then next_bits = c.s.bits end
+    c.t = c.t + 1
+end
+
+-- 片段放完且招式刚好收完时返回 true，让这一帧继续决定下一步。
 local function combo_step(cur, was)
     local c = combo
     input_mask = 1023
@@ -510,7 +958,7 @@ local function combo_step(cur, was)
         local e = entry_of(c.char, c.id, true)
         local result = "stuffed"
         if same and not c.multi then
-            e.multi, result = true, "stuffed_multi"            -- 单段招其实是多段：下次一下一下记
+            e.interrupted, result = true, "stuffed_multi"  -- 反击被打断只算线索，不推断段数
         elseif same then
             e.hits, e.lead_p, result = nil, nil, "stuffed_more" -- 记着的几下不全，后面还有：忘掉，下次只防着重新记全
         elseif c.multi then
@@ -521,24 +969,32 @@ local function combo_step(cur, was)
         return
     end
     local hits = my_team():get_field("mComboCount")
+    if (c.route or c.low_link) and (hits < c.hits or cur.opp_grd > was.opp_grd or cur.opp_vital > was.opp_vital
+        or cur.opp_vital <= math.max(0, c.sim_offset or 0) or cur.vital < was.vital) then
+        c.hits = math.max(c.hits, hits)
+        combo_end(c.result)
+        return
+    end
     if hits > c.hits then c.hits = hits end
     if cur.me ~= was.me then c.conn = false end                                    -- 现在这一下打到人没有
     if cur.opp_vital < was.opp_vital or cur.opp_dmg > was.opp_dmg or cur.opp_grd > was.opp_grd then c.conn = true end
 
     if c.clip and cur.opp_vital < was.opp_vital then c.drop = was.opp_vital - cur.opp_vital end   -- 最近一下的伤害
     if c.clip and cur.me == LAUNCH and was.me ~= LAUNCH and hits > 0 and c.drop then
-        local e, kill = pick_ender(cur, c.drop, not launched)
+        local e, kill = pick_ender(cur, c.drop, not launched, c, hits)
         launched = true
-        if e then c.clip, c.offset, c.hold, c.tail, c.ender = e.keys, 0, nil, e.charge and CHARGE_TAIL, e.name .. (kill and "!" or "") end
+        if e then c.clip, c.offset, c.hold, c.tail, c.ender = squeeze(e.keys), LAG, nil, e.charge and CHARGE_TAIL, e.name .. (kill and "!" or "") end
     end
     -- 强化百裂打中了，不管前面是哪一套（抛起后的由 pick_ender 排好了，不动它）：
-    -- 对手浮空（中拳 TC 之后）接头锤；在地面接蹲轻拳两次 > 百贯落（我早 4 帧，头锤来不及；反过来浮空时蹲轻拳打空。2026-12-22 用户示范 + 实测）
+    -- 浮空时直接接头槌。地面先连两次蹲轻拳，站姿接百贯落，蹲姿改中头槌。
+    -- 旧录像 21 次蹲姿百贯落均断连。重头槌在 616 最早取消时仍被防，901 能连上。
     if c.clip and not c.ender and cur.me == POWER_HANDS and was.me ~= POWER_HANDS and hits > 0 then
+        local ground = cur.opp_low and "ground_clp_head" or "ground_clp"
         for _, e in ipairs(enders) do
             if e.name == "phands_head" and cur.opp_air then
-                c.clip, c.offset, c.hold, c.ender, c.ground = { table.unpack(e.keys, 53) }, 0, nil, e.name, true
-            elseif e.ground and not cur.opp_air then
-                c.clip, c.offset, c.hold, c.ender = e.keys, 0, nil, e.name
+                c.clip, c.offset, c.hold, c.ender, c.ground = squeeze({ table.unpack(e.keys, 53) }), LAG, nil, e.name, true
+            elseif e.name == ground and not cur.opp_air then
+                c.clip, c.offset, c.hold, c.ender = squeeze(e.keys), LAG, nil, e.name
             end
         end
     end
@@ -549,9 +1005,46 @@ local function combo_step(cur, was)
             c.offset = c.offset + 1                -- 下一帧是片段的第 offset 帧（结果那一帧是第 0 帧）
         end
         next_bits = c.clip[c.offset + 1]
+        -- 单冲片段第 73 帧开始搓相扑步。绿冲中拳之后没出重拳就收手。
+        if c.route == "drc" and c.clip == combo_cfg.mp.clips.hit and c.offset == 73
+            and (hits < 2 or (cur.me ~= 605 and cur.me ~= 606)) then
+            next_bits = BACK | DOWN
+            combo_end(c.result)
+            return
+        end
+        -- 普通蹲中脚接站轻拳。020 距离 107 命中后推到 167，轻拳打空仍按出了百裂。
+        if c.low_link and next_bits == 32 and hits < 2 then
+            next_bits = BACK | DOWN
+            combo_end(c.result)
+            return
+        end
+        if c.light and c.offset == c.light.cancel then
+            -- 最后一下没连上就松开攻击键，防止空放头槌或跳出去。
+            if hits ~= c.light.count or cur.me ~= (c.light.count == 3 and 617 or 616) or not c.conn then
+                next_bits = BACK | DOWN
+                combo_end(c.result)
+                return
+            end
+        end
+        if c.ender == "ground_clp_head" and next_bits == 36 and not c.head_confirmed then
+            -- 已经看见第二拳命中才送前 + 中拳，避免轻拳打空时裸出头槌。
+            if cur.me ~= 616 or not c.conn or cur.opp_grd > 0 or hits < 1 or neu.hold < tune.charge_need then
+                next_bits = BACK | DOWN
+                combo_end(c.result .. "_nocharge")
+                return
+            end
+            c.head_confirmed = true
+        end
+        -- 示范 58565 命中，58653 再按绿冲。发键前必须已连到第一记重拳。
+        if c.profile == ko.double and not c.ender and c.offset == ko.double.cancel
+            and ((cur.me ~= 605 and cur.me ~= 606) or hits ~= 3 or cur.drive < 30000) then
+            next_bits = BACK | DOWN
+            combo_end(c.result)
+            return
+        end
         -- 中拳被防 > 绿冲 > 指令投：对手防御硬直剩 8 帧时开始搓，正好它能动就抓到（录像 31 次全中）。
         -- 对手虚损时硬直多 4 帧，照原来的时机搓会抓空（剩 12 帧那次没抓到）：等到剩 8 帧再搓
-        if c.clip == combo_cfg.mp.clips.block and c.offset == GRAB_AT and cur.opp_grd > 8 then
+        if c.clip == combo_cfg.mp.clips.block and c.offset == GRAB_AT and cur.opp_grd > 8 + LAG then
             c.offset = c.offset - 1
             next_bits = 0
         end
@@ -569,20 +1062,27 @@ local function combo_step(cur, was)
             if c.mid_head then next_bits = next_bits & ~64 | 32 end
         end
         local tail = c.offset - #c.clip
-        -- 百裂打完我早 8 帧能动（对手还在硬直里，连段数没归零）：能动了就交回去，来得及再连一下
-        local hands_done = c.kind == "neu" and is_hands(cur.me) and cur.ready
+        -- 最后一个键已经送到，招式也收完了。百裂等打完后连段数可能还没归零。
+        if not next_bits and tail >= LAG and cur.me >= 600 and can_act(cur) then
+            combo_end(c.result)
+            return true
+        end
         -- 片段放完、我能动、对手已经倒地或者站好了：马上交回去接着压，不等 TAIL_FRAMES（头锤收尾后白站过 85 帧）
         if not next_bits and tail >= 1 and is_free(cur.me) and not cur.me_air and (cur.opp < 20 or cur.opp >= 300 and cur.opp < 480) then
             combo_end(c.result)
             return
         end
-        if not next_bits and tail >= (c.tail or TAIL_FRAMES) and (hits == 0 or tail >= TAIL_MAX or hands_done) then combo_end(c.result) end
+        local limit = cur.me == 1216 and 700 or TAIL_MAX  -- SA3 的最后一下在演出第 443 帧
+        if not next_bits and tail >= (c.tail or TAIL_FRAMES) and (hits == 0 or tail >= limit) then combo_end(c.result) end
         return
     end
     if not c.since then
         -- 同一招接着再出时动作号不变：还是上一次没收完的那一下就不算（帧数比我开始按的时间还长），不然一直不按键，空站十几帧
         if c.s and is_starter(cur.me, c.s) and cur.me_frame <= c.t then
             c.since, c.starter_after = 0, c.starter_after or c.t
+            if c.s == combo_cfg.hp and c.dist and not cur.opp_air then
+                c.hp_key = offense.hp_key(c.dist, cur.opp_low, cur.me == 606)
+            end
         else
             -- 精防之后对手要飞起来再落地的招（升龙、旋风腿）：立刻出中拳只会打空，拉着后等它落地再出，落地后收招很长。
             -- 实测 22 号角色的升龙 964：第 5 帧精防时人还在地上，第 7 帧起飞，第 52 帧落地，落地后还有 23 帧收招。
@@ -599,22 +1099,26 @@ local function combo_step(cur, was)
                 next_bits = BACK
                 return
             end
-            -- 起手招在开始按的这一刻按距离定：站重拳只有近的时候打中才能取消接连招，远了改用站中拳。
+            if c.pp or (c.id and not c.s and not cur.opp_air) then
+                neu.perfect_start(c, cur)
+                return
+            end
+            -- 跳入和躲投后的起手保留原有距离判断。
             -- 实测 2026-12-14（tools/reach.py，对站着的本田）：站重拳距离 147 以内第 9 帧打到、能取消，
             -- 150 以上第 10 / 11 帧才打到、取消不出来，206 以上打不到；站中拳 220 以内打得到（都能取消），221 以上打不到。
             -- 对手在空中（跳入攻击）时用中拳：它落地后多半防得住，被防的后续只给中拳录了。
             if not c.s then
-                local near = combo_cfg.hp and cur.dist <= combo_cfg.hp_range and not cur.opp_air
+                local near = combo_cfg.hp and cur.dist <= combo_cfg.hp_range and not cur.opp_air and not offense.late(cur)
                 c.s, c.dist = near and combo_cfg.hp or combo_cfg.mp, cur.dist
             end
             c.t = c.t + 1
             if cur.me == 501 then c.rush = true end
-            if c.pre and c.t == 7 and cur.me == 1 then combo = nil return end      -- 回合刚开始的几帧游戏不收方向："前"没按进去，再按下去只会出斗气防御
-            if c.pre and c.t > 22 and not c.rush then combo_end("neu_no_starter") return end     -- 绿冲没出来（按中拳前还没进 501）：不往下按，免得裸出中拳
+            if c.pre and c.t == 7 + LAG and cur.me == 1 then combo = nil return end      -- 回合刚开始的几帧游戏不收方向："前"没按进去，再按下去只会出斗气防御
+            if c.pre and c.t > 22 + LAG and not c.rush then combo_end("neu_no_starter") return end     -- 绿冲没出来（按中拳前还没进 501）：不往下按，免得裸出中拳
             if c.pre and c.t <= #c.pre + 10 then next_bits = c.pre[c.t] or 0 return end      -- 绿冲中拳：整串照按
-            if c.t > ((c.kind == "whiff" or c.kind == "neu") and 8 or STARTER_TRIES) then combo_end((c.kind and c.kind .. "_" or "") .. "no_starter") return end
-            -- 先松开一帧再按（中拳在精防时就按着，不松开不算新按下），之后按 2 帧松 1 帧
-            next_bits = c.t % 3 == 1 and (c.s.hold or 0) or c.s.bits
+            if c.t > ((c.kind == "whiff" or c.kind == "neu") and 8 + LAG or STARTER_TRIES) then combo_end((c.kind and c.kind .. "_" or "") .. "no_starter") return end
+            -- 先松开一帧再按（中拳在精防时就按着，不松开不算新按下），之后按 2 帧、松到看得见出没出来，没出来再按
+            next_bits = (c.t - 2) % (3 + LAG) >= 2 and (c.s.hold or 0) or c.s.bits
             return
         end
     else
@@ -622,6 +1126,11 @@ local function combo_step(cur, was)
     end
     if c.s and c.s.hold then next_bits = c.s.hold end
     if c.pre then next_bits = BACK end              -- 等结果时也拉着后：被防后要接头锤，蓄力不能断
+    -- KO 帧有时只有体力归零，没有受击计时。不能把它记成挥空，也无需继续取消。
+    if cur.opp_vital == 0 and was.opp_vital > 0 then
+        combo_end((c.kind and c.kind .. "_" or "") .. "hit")
+        return
+    end
     local result = nil
     if cur.opp_dmg > was.opp_dmg then result = "hit"
     elseif cur.opp_grd > was.opp_grd then result = "block"
@@ -644,9 +1153,7 @@ local function combo_step(cur, was)
         if result == "hit" then
             p.hit = math.max(p.hit or 0, c.dist)
             if p.miss and p.miss <= c.dist then p.miss = nil end
-            if c.key == "hp" and c.dist > HP_CANCEL then
-                clip, stop = far_hp_clip(cur, c), nil
-            elseif c.key == "cmp" then
+            if c.key == "cmp" then
                 clip, stop = dry_pick(619, cur.dist), nil
             end
         elseif result == "whiff" then
@@ -666,43 +1173,49 @@ local function combo_step(cur, was)
         clip, stop = dry_pick(c.s.action, cur.dist), nil                          -- 虚损、精防之后（伤害打折，不值得花 3 格绿冲取消）、有相扑魂，或者斗气不够绿冲取消
     elseif result == "block" and cur.drive < tune.drc_drive and c.kind ~= "neu" then
         clip = nil                                                                -- 斗气不够（或虚损），中拳被防后的绿冲指令投用不了：把控制交回去，按实时正负帧接着打
-    elseif c.kind == "neu" and result == "block" and cur.opp_low then
-        clip = c.s.clips.block_low or (roll(tune.block_hands) and clip or nil)         -- 蹲着防：站重脚第二下会从头上过去，换站重拳（中间有空隙：赢站轻拳，输给一点不慢的蹲轻拳）
+    elseif c.kind == "neu" and result == "block" and cur.opp_low and not c.pre then
+        clip = roll(tune.block_hands) and clip or nil
     end
-    if c.kind == "neu" and c.s == combo_cfg.hp and c.dist > HP_CANCEL then             -- 防住后的远距离确反
-        clip, stop = result == "hit" and far_hp_clip(cur, c) or nil, nil
+    if c.s == combo_cfg.hp and result == "hit" and is_starter(cur.me, c.s) then
+        offense.hp_result(c, cur)
+        if cur.me_frame > 9 then clip, stop = far_hp_clip(cur, c), nil end
     end
     -- 立回的中拳被防：先抽要不要花 3 格绿冲，抽中了就和压起身的中拳用同一套（下面接着抽指令投还是打击）
     if c.kind == "neu" and result == "block" and c.poke.name == "mp" and cur.drive >= tune.drc_drive and roll(tune.neu_drc) then
         clip, stop = combo_cfg.mp.clips.block, combo_cfg.mp.stops.block
     end
-    -- 中拳被防 > 绿冲：指令投怕跳，和重脚两段 > 头锤（重脚第 37 帧打到，对手第 39 帧才能动，跳不掉）换着来
-    if result == "block" and clip and clip == combo_cfg.mp.clips.block and combo_cfg.mp.block_hk
-        and not roll(neu.jumped == 0 and tune.drc_grab or neu.jumped == 1 and tune.drc_grab_jump1 or tune.drc_grab_jump2) then
-        clip, stop = cur.opp_low and combo_cfg.mp.block_hp or combo_cfg.mp.block_hk, nil
+    -- 头槌要提前蓄后，必须在中拳被防时就选路线。这里用接触距离，不用按中拳时的距离。
+    if result == "block" and clip and clip == combo_cfg.mp.clips.block then
+        if roll(offense.grab_rate(cur)) then
+            offense.grab = { char = opponent_type(), dist = cur.dist, tick = tick }
+        else
+            clip, stop = combo_cfg.mp.block_hp, nil
+        end
     end
-    -- 蹲轻拳被防：再一下蹲轻拳，取消百贯落或头锤（打中的话 hit 里本来就是蹲轻拳 > 百贯落）
+    -- 蹲轻拳被防时保留原来的压制选择，打中后由 ko.plan 另选连段。
     if c.kind == "neu" and result == "block" and c.poke.smash and roll(tune.clp_smash) then
         local k = roll(tune.clp_head) and "head" or "smash"                       -- 蓄力不够就多打一下蹲轻拳
         local o = charged(c.poke[k]) and c.poke[k] or c.dist <= 90 and charged(c.poke[k .. "3"]) and c.poke[k .. "3"]
         if o then clip, stop = o, nil end
     end
-    if clip and not charged(clip) then                                                 -- 蹲轻拳起手，下没蓄够：改接轻百裂
-        for _, o in ipairs(neutral and neutral.pokes or {}) do
-            if o.name == "clp_far" and c.poke and c.poke.name == "clp" then clip, stop = o.s.clips.hit, nil end
+    if result == "hit" then
+        if c.kind == "demo" and cfg.start_vital then c.sim_offset = was.opp_vital - int(cfg.start_vital) end
+        clip, stop = ko.plan(c, cur, was, hits, clip, stop)
+        if c.s.action == 633 and not c.pre and not c.jump and hits == 1 then
+            if cur.dist > 100 or cur.opp_air then clip = nil else c.low_link = true end
         end
     end
     if c.jump then result = c.jump .. (result == "hit" and "" or "_" .. result) end   -- 躲指令投之后的：日志里带上空中重拳的结果
     if c.kind then result = c.kind .. "_" .. result end                               -- 压起身 / 自测起手
     if not clip then combo_end(result .. "_no_clip") return end
-    c.result, c.clip, c.offset = result, clip, 1
+    c.result, c.clip, c.offset = result, squeeze(clip), 1 + LAG
     if c.kind == "neu" then c.tail = 1 end                                            -- 放完就把控制交回去，好防
     -- 起手招打中时双方的停顿可能比录的时候长，后面整套跟着晚，片段照原来的钟放就对不上了。
     -- 实测 2026-12-14：站重拳普通打中停 13 帧（录的），精防后是确反康，停 25 帧；晚的 12 帧让最后的
     -- "上前+重脚"早按了 11 帧，蓄力跳压（948）变成了普通前跳（34 > 37 > 40）。站中拳两种情况都是 11 帧。
     -- 停顿里按的取消指令游戏会留到停顿结束，所以只要在录的停顿结束的地方多等上差的这几帧。
     if stop and cur.my_stop > stop then c.hold_at, c.hold = stop, cur.my_stop - stop end
-    next_bits = clip[2]
+    next_bits = clip[2 + LAG]
 end
 
 -- 对手这一帧的打击框里的 GuardBit（没有打击框返回 nil）。威胁框（TypeFlag 0）不算。
@@ -738,9 +1251,80 @@ local function scan_boxes(param)
 end
 
 local rev, rev_go = nil, false       -- 凹无敌，见 rev_step
+
+-- 出招距离每 20 一档。只学地面普通技，跳入、投、多段和波各有自己的判定。
+local spacing = { need = tune.spacing_misses or 3 }
+function spacing.band(dist)
+    return tostring(int(dist) // 20 * 20)
+end
+
+function spacing.eligible(id, e)
+    return spacing.need > 0 and id >= 600 and id < 715 and (id < 648 or id > 659)
+        and not (e and (e.proj or e.grab or e.multi or e.hits or e.shot))
+end
+
+function spacing.record(w, hit)
+    if os.time() - last_alive > ALIVE_SECONDS then return end
+    local e = entry_of(w.char, w.id, true)
+    if not spacing.eligible(w.id, e) then return end
+    local d = w.sample.dist
+    local key = spacing.band(d)
+    e.spacing = e.spacing or {}
+    local b = e.spacing[key] or { hit = 0, miss = 0, streak = 0 }
+    if hit then
+        b.hit, b.streak, b.nearest = b.hit + 1, 0, nil
+    else
+        b.miss, b.streak = b.miss + 1, b.streak + 1
+        b.nearest = math.min(b.nearest or d, d)
+    end
+    e.spacing[key] = b
+    json.dump_file(DIR .. "parry_table.json", learned)
+end
+
+-- 在重复加成之后判断。混合样本先把蓝防概率减半，挥空占八成以上才全改普通防御。
+function spacing.skip(cur, e, roll_blue, br)
+    if not e or not e.spacing or not spacing.eligible(cur.opp, e) or cur.opp_air or cur.me_air
+        or #pends > 0 or cur.dist <= (e.reach or 0) then return end
+    local b = e.spacing[spacing.band(cur.dist)]
+    if b and b.streak >= spacing.need and cur.dist >= b.nearest and (b.miss >= 4 * b.hit or roll_blue >= br / 2) then
+        return b.streak
+    end
+end
+
+function spacing.observe(w, cur, was, fighter, ok, touched)
+    local s = w.sample
+    if not s then return end
+    if not ok or cur.opp ~= w.id or cur.opp_air or #pends > 0 or cur.frame > was.frame + 1
+        or (cur.opp_x - cur.me_x) * s.side <= 0 then
+        w.sample = nil
+    elseif touched then
+        -- 确实碰到了就撤销连续挥空。打中、防住、蓝防和精防都算接触。
+        if w.strike and not cur.absorbed and cur.opp_dmg == 0 and cur.opp_grd == 0 and not cur.me_air then
+            spacing.record(w, true)
+        end
+        w.sample = nil
+    else
+        -- 判定结束后我方走动、差合不影响已经看完的那一下。又出打击框时再检查。
+        local defending = is_free(cur.me) or (cur.me >= 150 and cur.me <= 179) or (cur.me >= 480 and cur.me <= 482)
+        if not defending or cur.me_air or cur.dmg > 0 or cur.grd > 0 or cur.my_stop > 0
+            or fighter:get_field("muteki_time") > 0 or (cur.me_x - s.x) * s.side < 0 then s.invalid = true end
+        if w.strike and s.invalid then w.sample = nil end
+    end
+end
+
 -- 差合：每帧看对手这一招的打击框。挥空的招结束时记下打击框最后一帧和能动的帧。
-local function whiff_end()
-    if wh and wh.act and not wh.touched and not wh.tried then
+local function whiff_end(cur, was)
+    -- 只收完整出完的招，或判定结束后确实被差合的招。单凭防守日志里的 none 不算。
+    if not wh then return end
+    if wh.act and not wh.touched then
+        local complete = wh.free > 0 and was.frame + 1 >= wh.free and cur.my_stop <= was.my_stop
+        local punished = wh.tried and cur.opp_dmg > was.opp_dmg
+        if wh.sample and was.frame > wh.act and (complete or punished)
+            and cur.dmg <= was.dmg and cur.grd <= was.grd and cur.vital >= was.vital then
+            spacing.record(wh, false)
+        end
+    end
+    if #PUNISH > 0 and wh.act and not wh.touched and not wh.tried then
         local e = entry_of(wh.char, wh.id, true)
         local last = math.max(e.act_end or 0, wh.act)
         if e.act_end ~= last or e.free ~= wh.free then
@@ -751,32 +1335,38 @@ local function whiff_end()
     wh = nil
 end
 
-local function whiff_track(cur, was, param, mp)
-    if cur.opp < attack_min or (cur.opp >= 715 and cur.opp <= 729) then whiff_end() return end
+local function whiff_track(cur, was, param, fighter)
+    if cur.opp < attack_min or (cur.opp >= 715 and cur.opp <= 729) then whiff_end(cur, was) return end
     local moved = cur.opp ~= was.opp
     if not wh or cur.frame < was.frame or (moved and cur.frame ~= was.frame + 1) then
-        whiff_end()
+        whiff_end(cur, was)
         wh = { id = cur.opp, char = opponent_type() }
+        if cur.frame == 0 and spacing.eligible(wh.id, entry_of(wh.char, wh.id, false)) then
+            wh.sample = { dist = cur.dist, x = cur.me_x, side = cur.opp_x > cur.me_x and 1 or -1 }
+        end
     end
     local ok, g = pcall(strike_guard, param)
     wh.strike = ok and g ~= nil
     if wh.strike then wh.act = cur.frame end
-    wh.free = mp:get_field("margin_start_frame"):get_field("v") // 65536
-    if cur.dmg > was.dmg or cur.vital < was.vital or cur.grd > was.grd or cur.my_stop > was.my_stop then wh.touched = true end
+    wh.free = cur.opp_margin
+    local touched = cur.dmg > was.dmg or cur.vital < was.vital or cur.grd > was.grd or cur.my_stop > was.my_stop
+    if touched then wh.touched = true end
+    spacing.observe(wh, cur, was, fighter, ok, touched)
 end
 
--- 现在能不能差合、用哪一拳。能动的动作：20 以下，以及没被打到时的防御架势（150~179）
+-- 现在能不能差合、用哪一拳。
 local function whiff_pick(cur)
-    if rev then return nil end
+    if rev or #PUNISH == 0 then return nil end
     if not wh or wh.touched or wh.tried or wh.strike or cur.opp_air or #pends > 0 then return nil end
-    if cur.grd > 0 or cur.dmg > 0 or cur.my_stop > 0 or not (is_free(cur.me) or (cur.me >= 150 and cur.me <= 179)) then return nil end
+    if not can_act(cur) then return nil end
     local e = entry_of(wh.char, wh.id, false)
     if not e or not e.act_end or e.proj or cur.frame <= e.act_end then return nil end
     local left = e.free - (e.late or 0) - 1 - cur.frame
     for _, o in ipairs(PUNISH) do
         local p = e.pun and e.pun[o.key] or {}
         local reach = cur.dist <= (p.hit or 0) or (cur.dist <= o.max and cur.dist < (p.miss or 999))
-        if reach and left >= (cur.dist <= HP_CANCEL and o.near or o.far) then return o end
+        local late = o.key == "hp" and offense.late(cur)
+        if reach and not late and left >= (cur.dist <= HP_CANCEL and o.near or o.far) then return o end
     end
     return nil
 end
@@ -808,8 +1398,8 @@ local function oki_step(cur, was)
     if o.k > 1 and cur.me ~= was.me then o.actions[#o.actions + 1] = cur.me end
     local result = nil
     if cur.dmg > was.dmg or cur.vital < was.vital then result = "hurt"
-    elseif cur.me >= def.hit[1] and cur.me <= def.hit[2] then result = "hit"
-    elseif o.k > #def.seq + 2 and (is_free(cur.me) or o.k > #def.seq + 90) then result = "miss" end
+    elseif (cur.me >= def.hit[1] and cur.me <= def.hit[2]) or (o.opt == "grab" and cur.me == 996) then result = "hit"
+    elseif o.k > #def.seq + 2 + LAG and (is_free(cur.me) or o.k > #def.seq + 90) then result = "miss" end
     if result then
         combo_log:write(string.format("%s,%s_%s_%s,%d,%s,0,nil,%d\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
             o.kind or "oki", o.opt, result, tick - o.T, table.concat(o.actions, ">"), o.dist))
@@ -818,6 +1408,117 @@ local function oki_step(cur, was)
         return
     end
     next_bits = def.seq[o.k] or 0
+end
+
+-- 17 号的蓄力动作没有 MainFrame，松开才切换到打击动作。margin 是蓄力动作的长度，
+-- 不能当作收招硬直。按最早出拳估计，蓄满切换动作时帧数还会从 26 回到 13。
+local armor = {
+    charge = { [900] = 16, [901] = 18, [902] = 21, [903] = 18 },
+    strike = { [905] = 16, [906] = 18, [907] = 21, [908] = 18,
+               [910] = 16, [911] = 18, [912] = 21, [913] = 18 },
+    punch = 27, -- 34 号主动按拳派生 1042，MainFrame 为 -1，近身实测第 27 帧打到
+    marisa_guard = { [958] = 5, [962] = 6 }, -- 拳派生站防，脚派生蹲防
+}
+
+-- nil 表示照常处理，0 表示先防，正数是还能用来投的帧数。
+function armor.window(cur, was, opponent)
+    if cur.opp < attack_min or cur.opp == IMPACT or cur.opp_air or cur.opp_grd > 0 or cur.opp_dmg > 0 then return end
+    local char = opponent_type()
+    if char == 17 then
+        -- 玛丽莎下后脚。最快第 8 帧切到 964，再过 4 帧抓到。长按期间随时能派生。
+        if cur.opp == 952 or cur.opp == 953 or cur.opp == 969 or cur.opp == 970 then
+            cur.counter_stance = char
+            cur.held_stance = cur.opp == 953 or cur.opp == 970
+            return cur.held_stance and 4 or math.max(4, 12 - cur.frame)
+        end
+        if armor.marisa_guard[cur.opp] and cur.frame <= 15 then return 0 end
+        if (cur.opp == 956 or cur.opp == 973) and cur.frame <= 6 then return 0 end
+        if cur.opp == 964 and cur.frame <= 4 then return 0 end
+    elseif char == 34 then
+        -- 下下重脚维持期间随时能按拳，换方向会重置动作帧。松开后的 1032 可正常确反。
+        if cur.opp >= 1030 and cur.opp <= 1038 and cur.opp ~= 1032 then
+            cur.counter_stance = char
+            return armor.punch
+        end
+        -- 1040 是打进架势触发的自动反击。1042 起手能抓，之后要防多段。
+        if cur.opp == 1040 and cur.frame <= 6 then return 0 end
+        if cur.opp == 1042 then
+            cur.counter_punch = true
+            return math.max(0, armor.punch - cur.frame)
+        end
+    end
+    local e = entry_of(char, cur.opp, false)
+    -- 普通技打上去，双方停顿，只有可恢复体力损失，对手动作仍在继续。
+    -- 同一招里连吃多段只算一次，不把防御削血、换血、迸放算进去。
+    local same = cur.opp == was.opp and cur.frame >= was.frame
+    if same then cur.armor_seen = was.armor_seen end
+    if same and cur.me >= 600 and cur.me < 715 and cur.dmg == 0 and cur.grd == 0
+        and cur.my_stop > was.my_stop and cur.opp_stop > was.opp_stop
+        and cur.vital == was.vital and cur.opp_vital < was.opp_vital
+        and opponent:get_field("heal_new") >= was.opp_vital then
+        cur.absorbed = true
+        if not cur.armor_seen and os.time() - last_alive <= ALIVE_SECONDS then
+            cur.armor_seen = true
+            e = e or entry_of(char, cur.opp, true)
+            e.armor_seen = (e.armor_seen or 0) + 1
+            json.dump_file(DIR .. "parry_table.json", learned)
+        end
+    end
+    local charge = char == 17 and armor.charge[cur.opp]
+    if charge then return math.max(0, charge - cur.frame) end
+    local first = char == 17 and armor.strike[cur.opp]
+    if not first and not (e and (e.armor_seen or 0) >= 2 and not e.proj and not e.grab) then return end
+    if cur.opp_main > 0 then first = math.min(first or cur.opp_main, cur.opp_main) end
+    if not first then return 0 end
+    if cur.frame < first then return first - cur.frame end
+end
+
+function armor.respond(cur, was, opponent)
+    if not neutral or not cur.armor_left or cur.armor_left == 0 or rev or frozen or blue_only
+        or #pends > 0 or not can_act(cur) or cur.opp_stop > 0 then return false end
+    -- 1042 的多段攻击记在飞行道具表里。出波前本体前移进入投距，仍可打断。
+    if atk and atk.proj and not (cur.counter_punch and atk.id == cur.opp and not atk.gone and #atk.contacts == 0) then return false end
+    if opponent:get_field("muteki_time") > 0 then return false end
+    -- 还在后退时，已发给手柄的方向可能继续把距离拉开。不能套用迸放的前冲速度。
+    local gap = cur.dist + math.max(0, cur.dist - was.dist) * LAG
+    -- 已经长按一段时间就主动破架势，这时若对手同时派生投，仍会被抢。
+    local held = cur.held_stance and cur.frame >= 4
+    if cur.counter_stance == 17 then
+        -- 起手前两帧玛丽莎自己靠近约 22。普通版下中脚打中后走已有连招，强化版能挡下段。
+        if not cur.held_stance and cur.frame == 0 then gap = gap - 20 end
+        if cur.opp == 952 or cur.opp == 953 then
+            for _, o in ipairs(neutral.pokes) do
+                if o.action == 633 and gap <= o.max and (held or 1 + LAG + o.contact < cur.armor_left) then
+                    if atk then finish() end
+                    neu.left = 0
+                    combo = { t = 1, actions = {}, hits = 0, kind = "neu", s = o.s, poke = o, dist = cur.dist }
+                    combo_step(cur, cur)
+                    return true
+                end
+            end
+        end
+    end
+    if opponent:get_field("catch_muteki") > 0 then return false end
+    for _, opt in ipairs({ "grab", "throw" }) do
+        local o = OKI[opt]
+        local reach = o.range - 10
+        -- 34 号架势后移约 2 单位/帧。即使我方也在前走，搓投时仍要留出对手后退的距离。
+        if cur.counter_stance and (cur.opp == 1036 or cur.opp == 1037) then
+            reach = reach - 2 * (o.lead - LAG)
+        end
+        if gap <= reach and (o.lead < cur.armor_left or (held and opt == "throw")) then
+            if atk then finish() end
+            neu.left = 0
+            okiplay = { opt = opt, k = 0, actions = {}, T = tick, dist = cur.dist, kind = "armor" }
+            oki_step(cur, was)
+            return true
+        end
+    end
+    if cur.counter_stance == 34 and not atk then
+        neu.left, next_bits = 0, 4 -- 只走近，每帧重新看是否转为拳派生
+        return true
+    end
+    return false
 end
 
 -- 对手马上按的话，最快第几帧能打到我。先按本田量的（蹲轻拳 133 以内，站轻拳 176，蹲中拳 192，再远是中拳），
@@ -835,20 +1536,12 @@ end
 local JUMPY = 480          -- 对手跳过之后这么多帧（8 秒）里不出贴身指令投
 local function neu_attack(cur, adv, steal, sure)          -- sure：只出确反，没有就不出
     local total, list = 0, {}
-    if adv and adv > 0 then                        -- 对手能动之前就打得到：确反 / 硬连，挑伤害最高的
-        local best
-        local e = entry_of(opponent_type(), cur.opp, false)
-        local far = e and e.proj and cur.dist > 205                   -- 发波的人收招时身子靠后：205 以外重拳够不着（216~239 全挥空）
-        for _, o in ipairs(neutral.punish) do
-            if not (far and o.s == combo_cfg.hp) and o.contact < adv and cur.dist >= o.min and cur.dist <= o.max and cur.drive >= (o.drive or 0)
-                and (not best or o.damage > best.damage) then best = o end
-        end
-        if best then
-            neu.left = 0
-            combo = { t = 1, actions = {}, hits = 0, kind = "neu", s = best.s, poke = best, dist = cur.dist }
-            combo_step(cur, cur)
-            return true
-        end
+    local best = neu.best_punish(cur, adv)
+    if best then
+        neu.left = 0
+        combo = { t = 1, actions = {}, hits = 0, kind = "neu", s = best.s, poke = best, dist = cur.dist }
+        combo_step(cur, cur)
+        return true
     end
     if sure then return false end
     for _, o in ipairs(neutral.pokes) do
@@ -889,7 +1582,7 @@ end
 
 -- 刚防住对手一下、下一帧我就能动：看对手还剩几帧。main = 对手现在这个动作第几帧开始有判定。出招了返回 true
 local function neu_turn(cur, main)
-    if rev or cur.grd ~= 1 or cur.my_stop > 0 then return false end
+    if rev or cur.grd ~= 1 + LAG or cur.my_stop > 0 then return false end
     neu.left = 0                                   -- 硬直一完就重新决定，不接着走之前那一段
     if cur.opp_air then return false end
     -- 对手已经能动了（比如跳入被我防住、落了地）：吃亏，但也有机会抢一下
@@ -899,7 +1592,7 @@ local function neu_turn(cur, main)
     if cur.opp ~= neu.by and main and main > 0 and main ~= neu.by_main then return false end
     local e = entry_of(opponent_type(), cur.opp, false)
     if e and e.multi and (not e.hits or e.hits[#e.hits] > cur.frame) then return false end
-    local adv = cur.opp_margin - cur.frame - 1
+    local adv = cur.opp_margin - cur.frame - 1 - LAG
     combo_log:write(string.format("%s,neu_turn,%d,,0,%d,%d,nil\n", tostring(f_game:get_data(nil):get_field("stage_timer")), adv, neu.by, cur.dist))
     combo_log:flush()
     if adv < 0 then return roll(tune.fight_back) and neu_attack(cur, adv, true) end
@@ -921,37 +1614,31 @@ for _, v in ipairs({ { 0, 2 }, { 4, 2 }, { 0, 2 }, { 292, 10 }, { 8, 8 }, { 40, 
 local function proj_turn(cur)
     local since = tick - atk.t0 - atk.contacts[#atk.contacts]
     local wait = atk.each:sub(-1) == "P" and PROJ_FREE - since or 0       -- 我还有几帧能动
-    if wait <= 0 and not is_free(cur.me) then
+    if wait <= 0 and not can_act(cur) then
         if since > 40 then atk.turned = true end
         return false
     end
     wait = math.max(wait, 0)
-    local left, d = cur.opp_margin - cur.frame - 1, cur.dist              -- 从现在起对手还剩几帧
-    if d > 240 and wait <= 1 and neu.hold >= tune.charge_need and left > 1 + math.ceil(20 + math.max(d - 250, 0) * 0.047) then
+    local left, d = cur.opp_margin - cur.frame - 1 - LAG, cur.dist              -- 从现在起对手还剩几帧
+    if d > 240 and wait <= 1 + LAG and neu.hold >= tune.charge_need and left > 1 + math.ceil(20 + math.max(d - 250, 0) * 0.047) then
         combo = { actions = {}, hits = 0, kind = "neu", clip = { 8, 68, 68, 68, 68 }, offset = 0, tail = 1, result = "neu_proj_head", dist = d }
         combo_step(cur, cur)
         return true
     end
     local dr = neutral.drive_rush
-    if atk.each:sub(-1) == "P" and wait == 7 and d > PROJ_RUSH.near and d <= PROJ_RUSH.far and cur.drive >= 20000 and roll(tune.proj_rush) then
+    if atk.each:sub(-1) == "P" and wait == 7 + LAG and d > PROJ_RUSH.near and d <= PROJ_RUSH.far and cur.drive >= 20000 and roll(tune.proj_rush) then
         combo = { t = 0, actions = {}, hits = 0, kind = "neu", s = dr.s, poke = dr, pre = PROJ_RUSH.pre, dist = d }
         combo_step(cur, cur)
         return true
     end
-    if d > 200 and d <= dr.max and wait <= 7 and cur.drive >= 20000 and left > 39 then
+    if d > 200 and d <= dr.max and wait <= 7 + LAG and cur.drive >= 20000 and left > 39 then
         combo = { t = 0, actions = {}, hits = 0, kind = "neu", s = dr.s, poke = dr, pre = dr.pre, dist = d }
         combo_step(cur, cur)
         return true
     end
-    if wait > 0 then return false end
+    if wait > LAG then return false end
     atk.turned = true
     return left > 0 and neu_attack(cur, left)
-end
-
--- 我现在能不能出招：站 / 蹲 / 走、没被打到的防御架势，或者自己这一招到了能动的帧
-local function can_act(cur)
-    if cur.dmg > 0 or cur.grd > 0 or cur.my_stop > 0 or cur.me_air then return false end
-    return is_free(cur.me) or (cur.me >= 150 and cur.me <= 179) or ((cur.me >= 600 and cur.me < 800 or is_hands(cur.me)) and cur.ready)
 end
 
 -- 对手在空中：几帧后落地、落在我前面多远（负的 = 跳过头了）。算不出来返回 nil
@@ -978,7 +1665,7 @@ local function opening(cur, now, threat)
         local h = plan[#atk.contacts + 1]
         return h - now > PROJ_NEAR and predict(e, atk.dist - 30) and "walk" or nil    -- 走近了还估得准才走
     end
-    if wh and wh.strike then return nil end
+    if #PUNISH > 0 and wh and wh.strike then return nil end
     if e and (e.grab or (e.multi and not e.hits)) then return nil end
     local last = e and (e.hits and e.hits[#e.hits] or e.contact) or (atk.main and atk.main > 0 and atk.main) or nil
     if not last or now > last + 3 then return cur.opp_air and "walk" or "free" end   -- 没有判定的动作（架势、收招），或者该打到的那几下过去了
@@ -1008,7 +1695,7 @@ local function neu_step(cur, was, walk)
         if was.me ~= 994 or neu.hyk == nil then neu.hyk = roll(tune.hyakkan) end
         if neu.hyk then
             next_bits = DOWN
-            if cur.me_frame >= neutral.hyakkan.frame then
+            if cur.me_frame >= neutral.hyakkan.frame - LAG then
                 neu.hyk = nil
                 combo = { actions = {}, hits = 0, kind = "neu", clip = neutral.hyakkan.inputs, offset = 0, tail = 30, result = "neu_hyakkan", dist = cur.dist }
                 combo_step(cur, cur)
@@ -1036,7 +1723,7 @@ local function neu_step(cur, was, walk)
                 neu.land = neu.land or "guard"
             end
             -- 从头顶跳到我身后：投和中拳对不准，一律蹲轻拳
-            if near and n <= 3 and (neu.land == "clp" or gap < 0 and neu.land ~= "guard" and neu.land ~= "done") then
+            if near and n <= 3 + LAG and (neu.land == "clp" or gap < 0 and neu.land ~= "guard" and neu.land ~= "done") then
                 neu.land = "done"
                 for _, k in ipairs(neutral.pokes) do
                     if k.name == "clp" then
@@ -1056,7 +1743,7 @@ local function neu_step(cur, was, walk)
                 end
                 neu.land = "mp"                                          -- 落点太远抓不到：改中拳
             end
-            if neu.land == "mp" and n <= 7 and n >= 3 and gap >= 0 and gap <= 195 then
+            if neu.land == "mp" and n <= 7 + LAG and n >= 3 + LAG and gap >= 0 and gap <= 195 then
                 neu.land = "done"
                 for _, k in ipairs(neutral.pokes) do
                     if k.name == "mp" then
@@ -1089,7 +1776,7 @@ local function neu_step(cur, was, walk)
     local adv = nil
     if neu.fresh and tick - neu.t <= 60 then
         local left = math.max(cur.opp_grd, cur.opp_dmg)
-        adv = (left > 0 and left or neu.stun + 1 - tick) - 1               -- 现在决定的下一帧才出来，所以减 1
+        adv = (left > 0 and left or neu.stun + 1 - tick) - 1 - LAG               -- 现在决定的下一帧才出来，所以减 1
         combo_log:write(string.format("%s,neu_adv,%d,,0,%d,%d,nil\n", tostring(f_game:get_data(nil):get_field("stage_timer")), adv, neu.move, cur.dist))
         combo_log:flush()
     end
@@ -1139,11 +1826,23 @@ local REV = {
     { name = "revsa1", super = 1, seq = { 2, 6, 4, 2, 6, 4 }, btn = 68, need = 9, reach = 170, damage = 2000 },
     { name = "revsa3", super = 3, seq = { 2, 10, 8, 2, 10, 8 }, btn = 72, need = 11, reach = 200, damage = 4000 },
     { name = "revhead", super = 0, seq = {}, btn = 100, need = 14, reach = 170, damage = 0, armor = true },
+    { name = "revsa2", super = 2, seq = { 4, 4, 8, 8, 4 }, btn = 260, need = 14, reach = 123, damage = 2850 },
 }
 local REV_WINDOW, REV_QUIET = 5, 14      -- 能动后再等几帧；搓过方向之后这么多帧不碰拳脚，不然会变成空放 SA
 
+-- 优先启动快的 SA1；超过其伤害时优先 SA3，只有两格时检查 SA2 的后蓄力。
+local function lethal_super(cur, f)
+    for _, o in ipairs({REV[1], REV[2], REV[4]}) do
+        local spec = IMPACT_OPTS["sa" .. o.super]
+        if cur.opp_vital <= o.damage and cur.super >= 10000 * o.super and cur.dist <= o.reach
+            and (not spec.charge or neu.hold >= spec.charge)
+            and (not f or f + spec.lead <= spec.last) then return o end
+    end
+end
+
 local function rev_pick(cur)
-    if cur.super >= 30000 and cur.opp_vital > REV[1].damage and cur.opp_vital <= REV[2].damage then return REV[2] end     -- SA3 能打死
+    local kill = lethal_super(cur)
+    if kill then return kill end
     if cur.super >= 10000 then return REV[1] end
     if cur.drive > 20000 and neu.hold >= tune.charge_need - 7 then return REV[3] end
 end
@@ -1151,7 +1850,7 @@ end
 local function rev_sure(cur, o)
     local a, f = cur.opp, cur.frame
     if cur.opp_air or cur.opp_dmg > 0 or cur.opp_grd > 0 or a < attack_min or a == IMPACT or a >= 1200 or (a >= 648 and a <= 659) then return false end
-    if cur.opp_margin - f - 1 < o.need or cur.dist > o.reach then return false end
+    if cur.opp_margin - f - 1 - LAG < o.need or cur.dist > o.reach then return false end
     local e = entry_of(opponent_type(), a, false)
     if (a >= 715 and a <= 717) or (e and e.grab) then return not o.armor and f <= 8 and cur.dist <= 140 end
     if a >= 718 and a <= 729 or e and (e.proj or (o.armor and e.multi)) then return false end
@@ -1161,6 +1860,12 @@ end
 
 -- 在 frame_end 之后调用：抽中了就改写这一帧的按键
 local function rev_step(cur, was)
+    if cur.counter_stance then rev, rev_go = nil, false return end -- 架势持续时间不能当作确反窗口
+    -- 波本身不触发凹招。预搓方向也会松开蓝防，导致多段波中途断防。
+    if (atk and atk.proj and atk.blue_tick == tick) or (pend_bits and pend_bits & PARRY == PARRY) then
+        rev, rev_go = nil, false
+        return
+    end
     if cur.me >= 200 and cur.me < 400 and not next_bits and not (combo or okiplay or evade or impactplay) then next_bits = BACK | DOWN end       -- 挨打、倒地时攒着后蓄力
     if combo or okiplay or evade or impactplay or cur.dmg > was.dmg or cur.vital < was.vital then rev, rev_go = nil, false return end
     if WAKE[cur.me] and not WAKE[was.me] then rev, rev_go = nil, roll(tune.rev_wake)
@@ -1168,12 +1873,12 @@ local function rev_step(cur, was)
     local left = WAKE[cur.me] and WAKE_FREE - cur.me_frame or cur.grd > 0 and cur.grd + cur.my_stop or 0       -- 还有几帧能动（1 = 下一帧）
     if rev_go and not rev and left >= 1 then
         local o = rev_pick(cur)
-        if o and left <= #o.seq + 1 then
+        if o and left <= #o.seq + 1 + LAG then
             rev_go = false
             -- 防住之后：对手比我晚能动（我占优势）就不用凹，照常确反
             -- 对手在空中（跳入、百贯落）本来就不凹：方向也别搓，搓了会松开蓝防（录像：连放百贯落时断了两次）
             local ahead = not WAKE[cur.me] and cur.opp == neu.by and cur.opp_margin - cur.frame - 1 >= left
-            if left == #o.seq + 1 and not ahead and not cur.opp_air then rev = { o = o, k = 0, t = tick } end
+            if left == #o.seq + 1 + LAG and not ahead and not cur.opp_air then rev = { o = o, k = 0, t = tick } end
         end
     end
     if not rev then return end
@@ -1185,7 +1890,7 @@ local function rev_step(cur, was)
         return
     end
     rev.wait = (rev.wait or -1) + 1
-    if rev.wait <= REV_WINDOW and left <= 1 and cur.grd <= 1 and rev_sure(cur, o) and (not o.armor or neu.hold >= tune.charge_need) then
+    if rev.wait <= REV_WINDOW and left <= 1 + LAG and cur.grd <= 1 + LAG and rev_sure(cur, o) and (not o.armor or neu.hold >= tune.charge_need) then
         impactplay = { opt = o.name, seq = { o.btn, o.btn, o.btn, o.btn }, k = 1, actions = {}, at = rev.wait, dist = cur.dist }
         next_bits, input_mask, pend_bits, atk, rev = o.btn, 1023, nil, nil, nil
         return
@@ -1198,6 +1903,12 @@ end
 -- 迸放的应对：抽一种现在还来得及的。f = 迸放第几帧
 local function impact_pick(cur, f)
     local wall = STAGE - math.abs(cur.me_x) < 150 and (cur.me_x > 0) == (cur.me_x > cur.opp_x)
+    local kill = not cfg.impact and lethal_super(cur, f)
+    if kill then
+        local name = "sa" .. kill.super
+        local o = IMPACT_OPTS[name]
+        return name, math.min(math.max(IMPACT_FROM, f + o.lead), o.last)
+    end
     if not cfg.impact and cur.drive > 10000 and cur.vital > tune.impact_vital and f + IMPACT_OPTS.di.lead <= IMPACT_OPTS.di.last then
         local name = f + IMPACT_OPTS.jump.lead <= IMPACT_OPTS.jump.last and roll(tune.impact_jump) and "jump" or "di"
         local o = IMPACT_OPTS[name]
@@ -1231,13 +1942,19 @@ local function impact_step(cur, was)
         input_mask = 1023
         p.k = p.k + 1
         if cur.me ~= was.me then p.actions[#p.actions + 1] = cur.me end
+        -- SA 打空或被防时没有掉血信号，按实际收招帧交回控制，不等动作号变回站立。
+        local recovered = p.k > #p.seq + 4 + LAG and can_act(cur)
         local result = cur.opp_vital < was.opp_vital and "win" or cur.me >= 200 and cur.me < 400 and not WAKE[cur.me] and "lose"
-            or (p.k > 200 or p.k > #p.seq + 4 and is_free(cur.me)) and "none"
+            or (p.k > 200 or recovered) and "none"
         if result then
             combo_log:write(string.format("%s,impact_%s_%s,%d,%s,0,nil,%d\n", tostring(f_game:get_data(nil):get_field("stage_timer")),
                 p.opt, result, p.at, table.concat(p.actions, ">"), p.dist))
             combo_log:flush()
             impactplay = nil
+            if result == "none" and recovered then
+                input_mask = 15
+                return false
+            end
         end
         next_bits = p.seq[p.k] or 0
         return true
@@ -1256,7 +1973,10 @@ local function impact_step(cur, was)
         impact = {}
         impact.opt, impact.at = impact_pick(cur, f)
     end
-    if f + IMPACT_OPTS[impact.opt].lead > IMPACT_OPTS[impact.opt].last then impact.opt, impact.at = impact_pick(cur, f) end   -- 等到能动时已经来不及：换一种
+    local planned = IMPACT_OPTS[impact.opt]
+    if f + planned.lead > planned.last or (planned.charge and neu.hold < planned.charge) then
+        impact.opt, impact.at = impact_pick(cur, f)
+    end
     if impact.opt == "guard" then return false end
     local o = IMPACT_OPTS[impact.opt]
     if f + o.lead < impact.at then return false end
@@ -1333,7 +2053,7 @@ local function evade_step(cur, was)
     if v.phase == "jump" then
         if cur.me_air then
             v.phase = "air"
-        elseif v.t > 12 then
+        elseif v.t > 12 + LAG then
             evade_end("jump_none")                 -- 没跳起来（我方当时动不了，或者已经被抓住了）
             return
         else
@@ -1343,20 +2063,22 @@ local function evade_step(cur, was)
     end
     if v.phase == "air" then
         if cur.opp_dmg > was.opp_dmg then v.air_hit = true end
+        local down = nil                           -- 还有几帧落地
         if cur.me_air then
             next_bits = 0
-            if not v.hp and cur.me_vy < 0 then
+            if cur.me_vy < 0 then
                 -- 还有几帧落地：照现在的高度、速度和每帧的减速往下推（实测跳跃是匀减速：y 每帧加 vy，vy 每帧减一个固定值）
                 local y, vy, g, n = cur.me_y, cur.me_vy, was.me_vy - cur.me_vy, 0
                 while g > 0 and y > 0 and n < 200 do vy = vy - g; y = y + vy; n = n + 1 end
-                if g > 0 and n <= combo_cfg.jump_hp_lead then v.hp, v.hp_left = 0, n end
+                if g > 0 then down = n end
+                if g > 0 and not v.hp and n <= combo_cfg.jump_hp_lead then v.hp, v.hp_left = 0, n end
             end
             if v.hp and v.hp < 3 then
                 v.hp = v.hp + 1
                 next_bits = combo_cfg.air_hp_bits
             end
-            if v.t > 150 then evade_end("jump_stuck") end
-            return
+            if v.t > 150 then evade_end("jump_stuck") return end
+            if not (v.hp and v.hp >= 3 and down and down <= LAG) then return end      -- 落地前 LAG 帧就开始按，手柄的键正好落地时到
         end
     end
     -- 落地了。t 从 1 起：空中的重拳早就松开了，不用先松一帧，落地第一帧就按
@@ -1365,10 +2087,47 @@ local function evade_step(cur, was)
     combo_step(cur, cur)
 end
 
--- 还在路上的飞行道具：各按各的计划卡，各记各的帧，不和对手当前这一招混在一起。
--- 实测 JP：917 出招后第 150 帧才从天上打下来，1211 的后两下在第 227、265 帧，而他第 50 / 199 帧就能动了；
--- 不分开的话，他一出新招剩下几下就没人管，打到我的那几下还会被记到新招头上（915 被记成了 hits = [29, 67]）。
--- 返回 true：这一帧打到我的那一下是它们当中的一个打的。
+-- 旧学习表有误标的普通技、投和架势。接波优待只给有独立样本、可预测的波。
+function neu.projectile(char, id, e, plan)
+    if not (e and e.proj and plan and id >= 900 and id < 1200 and e.shots)
+        or e.guard or e.grab or plan[1] < 1 + LAG then return false end
+    if char == 20 and (id == 989 or id == 993 or id == 994) then return false end
+    if char == 34 and (id == 1030 or id == 1033 or id == 1042) then return false end
+    if e.shot_confirmed then return true end
+    -- 旧表里近身打击也有多条同帧记录（隆 1036 在 127、161 都是第 11 帧）。
+    -- 没有新证据前，只有更远且更晚到达的有效样本才享受接波概率。
+    for i, a in ipairs(e.shots) do
+        for j = i + 1, #e.shots do
+            local b = e.shots[j]
+            if a.t > 0 and b.t > 0 and (a.d - b.d) * (a.t - b.t) > 0 then return true end
+        end
+    end
+    return false
+end
+
+-- 普通蓝防必须避开精防窗口。接波时按一次抽定的提前量，不占用普通蓝防冷却。
+-- 同一招可以持续按住，但中断后不在下一击贴脸时重新按。
+function neu.blue(cur, a, ahead)
+    if cur.burn then return false end
+    if a.blue_tick == tick - 1 then
+        a.blue_tick = tick
+        return true
+    end
+    if ahead > (a.wave_lead or BLUE_LEAD) then return false end
+    if a.blue_tick or ahead < 0 or (not a.wave_lead and (
+        ahead < math.max(2, tune.blue_min_lead or 4) or
+        tick - (neu.last_blue or -9999) < (tune.blue_cooldown or 0)))
+        or cur.drive < 10000 or cur.me_air or cur.dmg > 0 or cur.grd > 0 or cur.my_stop > 0
+        or not (is_free(cur.me) or cur.me >= 150 and cur.me <= 179) then
+        a.mode = "guard"
+        return false
+    end
+    a.blue_tick = tick
+    if not a.wave_lead then neu.last_blue = tick end
+    return true
+end
+
+-- 对手出新招后，波仍沿用原来的随机时机。已经开始蓝防时持续按到最后一段。
 local function pend_step(cur, was, hurt, param)
     local touched = hurt or cur.grd > was.grd or cur.my_stop > was.my_stop
     if touched and #pends > 0 then
@@ -1386,7 +2145,7 @@ local function pend_step(cur, was, hurt, param)
         for _, h in ipairs(p.plan) do
             if h > last and h >= now - 3 and (last < 0 or h - last >= 3) then target = h break end
         end
-        if touched and not claimed and target and math.abs(now - target) <= 3 then
+        if touched and not claimed and target and now > last and math.abs(now - target) <= 3 then
             claimed = true
             local r = "G"
             if hurt then r = "H"
@@ -1399,8 +2158,19 @@ local function pend_step(cur, was, hurt, param)
                 p.contact_at = now
                 p.outcome = r == "H" and "hit" or r == "G" and "guard" or ("parry:" .. cur.me)
             end
-        elseif target and now + 1 >= target - (p.mode == "blue" and BLUE_LEAD or lead) then
-            pend_bits = (p.mode == "guard" or cur.burn) and (BACK | DOWN) or (PARRY | BACK)   -- 没到时候不按，每一下都是新按下
+            target = nil
+        end
+        local holding = p.blue_tick == tick - 1 and now <= p.plan[#p.plan] + 2
+        local due = target and now + 1 >= target - (p.mode == "blue" and (p.wave_lead or BLUE_LEAD) + LAG or lead)
+        if #p.contacts < #p.plan and (due or holding) then
+            local press = not cur.burn and (p.mode == "parry" or
+                p.mode == "blue" and neu.blue(cur, p, (target or p.plan[#p.plan]) - now - 1 - LAG))
+            if press then
+                pend_bits = PARRY | BACK
+                if not p.press_at then p.press_at, p.me_before, p.dir = now + 1, cur.me, BACK end
+            elseif not pend_bits then
+                pend_bits = BACK | DOWN
+            end
         end
         if now > p.plan[#p.plan] + 10 then
             table.remove(pends, i)
@@ -1416,8 +2186,11 @@ local function frame_end()
     local param = opponent:get_field("mpActParam")
     local mp = param:get_field("ActionPart"):get_field("_Engine"):get_field("mParam")
     local my = fighter:get_field("mpActParam"):get_field("ActionPart"):get_field("_Engine"):get_field("mParam")
+    local me = fighter:get_field("mActionId")
+    local me_frame = my:get_field("frame"):get_field("v") // 65536
+    local me_margin = my:get_field("margin_start_frame"):get_field("v") // 65536
     local cur = {
-        me = fighter:get_field("mActionId"), opp = opponent:get_field("mActionId"),
+        me = me, opp = opponent:get_field("mActionId"),
         dmg = fighter:get_field("damage_time"), grd = fighter:get_field("guard_time"),
         opp_dmg = opponent:get_field("damage_time"), opp_grd = opponent:get_field("guard_time"),
         my_stop = fighter:get_field("hit_stop"), opp_stop = opponent:get_field("hit_stop"),
@@ -1431,11 +2204,10 @@ local function frame_end()
         opp_low = opponent:get_field("pose_st") == 1,
         opp_air = opponent:get_field("pose_st") == 2,                     -- pose_st：0 站，1 蹲，2 空中
         me_air = fighter:get_field("pose_st") == 2,
-        -- 下一帧就能出招：站 / 蹲 / 走，或者这一招到了能动的帧（下下脚 52 帧就能动，但不按键的话动作号要挂到 135 帧）
-        ready = is_free(fighter:get_field("mActionId"))
-            or my:get_field("frame"):get_field("v") // 65536 + 1 >= my:get_field("margin_start_frame"):get_field("v") // 65536,
+        -- 下下脚 52 帧、SA1 命中 112 帧能动，动作号却能挂到 135 / 256 帧。没有有效收招帧时不能提前放行。
+        ready = is_free(me) or (me_margin > 0 and me_frame + 1 + LAG >= me_margin),
         opp_margin = mp:get_field("margin_start_frame"):get_field("v") // 65536,     -- 对手这一招第几帧能动
-        me_frame = my:get_field("frame"):get_field("v") // 65536,
+        me_frame = me_frame,
         opp_y = opponent:get_field("pos"):get_field("y"):get_field("v"), opp_vy = opponent:get_field("speed"):get_field("y"):get_field("v"),
         me_y = fighter:get_field("pos"):get_field("y"):get_field("v"), me_vy = fighter:get_field("speed"):get_field("y"):get_field("v"),
         frame = mp:get_field("frame"):get_field("v") // 65536,      -- 对手这一招进行到第几帧
@@ -1457,7 +2229,8 @@ local function frame_end()
     next_bits, input_mask, pend_bits = nil, 15, nil
     -- 世界冻结（精防打击招之后的 60 帧，world_timer 从 60 数到 1）：飞行道具也停着，按逻辑帧数的钟跟着停。
     -- 实测 JP 的 920：中途精防了他的 604，两下波从出招后第 110 / 140 帧变成第 170 / 200 帧，正好晚 60 帧。
-    frozen = f_chronos:get_data(nil):get_field("world_timer") > 0
+    cur.freeze = f_chronos:get_data(nil):get_field("world_timer")
+    frozen = cur.freeze > 0
     if frozen then
         for _, p in ipairs(pends) do p.t0 = p.t0 + 1 end
         if atk and atk.t0 then atk.t0 = atk.t0 + 1 end
@@ -1472,13 +2245,21 @@ local function frame_end()
     if (cur.me >= 974 and cur.me <= 977) or cur.me == 606 then stock = true
     elseif (cur.me >= 924 and cur.me <= 926) or is_hands(cur.me) or cur.me == 605 then stock = false end     -- 强化百裂用掉了；出的是普通百裂说明本来就没有
     local timer = f_game:get_data(nil):get_field("stage_timer")
-    if timer < last_timer then launched, neu.jumped = false, 0 end
+    local fighting = f_game:get_data(nil):get_field("fight_st") == 4
+    if timer < last_timer or not fighting then
+        launched, neu.jumped, wh = false, 0, nil
+        neu.last_blue, recent, shot_src = nil, {}, nil
+        offense.walks, offense.grab, offense.pending_hp = {}, nil, nil
+        ko.pending = nil
+    else
+        ko.observe(cur, was)
+    end
     last_timer = timer
-    -- 中拳被防 > 绿冲 > 指令投被跳掉：记一次，这一回合后面少用（drc_grab 那几档）。立回里片段放完就交回控制，所以不放在 combo_step 里
-    if cur.me ~= 993 then neu.grab = nil
-    elseif was.me ~= 993 and combo and combo.clip and combo.clip == combo_cfg.mp.clips.block then neu.grab = tick end
-    if neu.grab and neu.jump_t >= neu.grab then neu.jumped, neu.grab = neu.jumped + 1, nil end
-    if #PUNISH > 0 then whiff_track(cur, was, param, mp) end
+    offense.observe(cur, was, opponent)
+    if fighting then
+        cur.armor_left = armor.window(cur, was, opponent)
+        if #PUNISH > 0 or spacing.need > 0 then whiff_track(cur, was, param, fighter) end
+    end
     if okiplay then
         oki_step(cur, was)
         return
@@ -1490,12 +2271,13 @@ local function frame_end()
     -- 绿冲中拳刚开始按、绿冲还没出来，对手出招了：不冲了，去防
     if combo and combo.pre and combo.t <= 7 and cur.opp >= attack_min and cur.opp ~= was.opp then combo = nil end
     if combo then
-        combo_step(cur, was)
-        return
+        if not combo_step(cur, was) then return end
+        input_mask = 15
     end
     if impact_step(cur, was) then return end
     if not rev and aa_step(cur, was) then return end
-    local o = whiff_pick(cur)
+    if armor.respond(cur, was, opponent) then return end
+    local o = not cur.armor_left and whiff_pick(cur)
     if o then
         wh.tried = true
         if atk then finish() end
@@ -1504,7 +2286,7 @@ local function frame_end()
         combo_step(cur, cur)
         return
     end
-    if neutral and #pends == 0 and not (atk and atk.proj) and neu_turn(cur, mp:get_field("action"):get_field("ActionFrame"):get_field("MainFrame")) then
+    if neutral and not cur.armor_left and #pends == 0 and not (atk and atk.proj) and neu_turn(cur, cur.opp_main) then
         if atk then finish() end
         return
     end
@@ -1541,7 +2323,8 @@ local function frame_end()
         idle = (is_free(cur.me) and cur.opp < 20 and not atk) and idle + 1 or 0
         if idle >= 90 and cur.dist <= combo_cfg.range then
             idle = 0
-            combo = { t = 1, actions = {}, hits = 0, kind = "demo" }
+            combo = { t = 1, actions = {}, hits = 0, kind = "demo",
+                s = cfg.demo_double and combo_cfg.mp or nil, dist = cur.dist }
             combo_step(cur, cur)
             return
         end
@@ -1568,7 +2351,7 @@ local function frame_end()
     local hurt = cur.dmg > was.dmg or cur.vital < was.vital
     if atk and atk.throw and not atk.grab and cur.opp >= 720 and cur.opp <= 729 then
         atk.grab, atk.id, atk.tech_t, atk.outcome = cur.opp, cur.opp, 0, "thrown"   -- 投抓到我了
-    elseif cur.opp >= attack_min and (cur.opp ~= was.opp or cur.frame < was.frame) then   -- 对手开始了一招新的攻击
+    elseif not cur.counter_stance and cur.opp >= attack_min and (cur.opp ~= was.opp or cur.frame < was.frame) then   -- 对手开始了一招新的攻击
         -- （同一招紧接着再出一次，动作号不变，但帧数从头开始；不这样分开的话会被当成一招的第二段：
         --   实测 JP 连放两次 958，被记成了 hits = [21, 76]）
         if atk and atk.proj and atk.plan and atk.plan[#atk.plan] > tick - atk.t0 then
@@ -1581,7 +2364,7 @@ local function frame_end()
         local char = opponent_type()
         local e = entry_of(char, cur.opp, false)
         -- 上一个动作没有判定、没收完就变成了飞行道具：它是波的起手，记下最快几帧后出波（豪鬼 903 是 8，按住蓄力能拖到 49）
-        if e and e.proj and was.opp >= 900 and was.opp ~= cur.opp and (was.opp_main or 0) <= 0 and was.frame + 2 < was.opp_margin then
+        if e and e.proj and not was.counter_stance and was.opp >= 900 and was.opp ~= cur.opp and (was.opp_main or 0) <= 0 and was.frame + 2 < was.opp_margin then
             local b = entry_of(char, was.opp, true)
             if not b.shot or b.shot > was.frame + 1 then
                 b.shot = was.frame + 1
@@ -1590,7 +2373,10 @@ local function frame_end()
         end
         -- 指令投：原地上跳躲开，然后空中重拳、落地站重拳接连招（要有录好的中拳连招才做）
         -- 不看距离：有的投会冲过来（实测 22 号角色的 CA 从 258 远处抓到过我），离得远时跳一下也没损失
-        if e and e.grab and combo_cfg and not rev and roll(tune.jump_grab) then
+        -- 玛丽莎的架势投只有 4 帧，识别到就起跳，不能等第一次被投后再学。
+        local marisa_throw = char == 17 and cur.opp == 964 and cur.dist <= 180 and cur.frame + 1 + LAG < 4
+        if combo_cfg and not rev and ((neutral and not blue_only and marisa_throw and can_act(cur))
+            or (e and e.grab and roll(tune.jump_grab))) then
             atk = nil
             evade = { phase = "jump", t = 0, actions = {}, id = cur.opp }
             next_bits, input_mask = UP, 1023
@@ -1637,10 +2423,12 @@ local function frame_end()
         local air = cur.opp >= 648 and cur.opp <= 659
         local class = air and "air" or cur.opp >= 900 and "special" or "normal"
         local pr = math.min(tune["parry_" .. class] + rep * tune.parry_step, tune["parry_" .. class .. "_max"])
-        if e and e.proj then pr = math.min(tune.parry_proj + rep * tune.parry_proj_step, tune.parry_proj_max) end
+        local wave = neu.projectile(char, cur.opp, e, plan)
+        if wave then pr = math.min(tune.parry_proj + rep * tune.parry_proj_step, tune.parry_proj_max) end
         if cur.opp >= 1200 and cur.opp < 1300 then pr = tune.parry_sa end      -- SA（包括放波的）
         local br = cur.drive < tune.blue_save and tune.blue_low or tune.blue
         br = math.max(br, math.min(br + rep * tune.blue_step, tune.blue_max))
+        if wave then br = tune.blue_proj or br end
         -- 跳入先抽过对空了，没抽中的才轮到这里：换算成占全部跳入的比例。抽中了对空就不按精防
         if air and aa and tune.anti_air < 100 then
             if aa.go and not aa.done then pr, br = 0, 0 else pr, br = pr * 100 / (100 - tune.anti_air), br * 100 / (100 - tune.anti_air) end
@@ -1651,7 +2439,12 @@ local function frame_end()
                 id = cur.opp, first_id = cur.opp, throw = throw, t0 = tick, proj = e and e.proj,
                 char = char, dist = cur.dist, my_actions = {}, hits = 0, contacts = not throw and {} or nil,
                 main = main, plan = plan,
-                known_contact = e and e.contact, known_guard = e and e.guard, multi = e and e.multi }
+                known_contact = e and e.contact, known_guard = (char == 17 and armor.marisa_guard[cur.opp]) or (e and e.guard), multi = e and e.multi }
+        if wave and atk.mode == "blue" and not blue_only then
+            atk.wave_lead = math.random(int(tune.blue_proj_min or 1), int(tune.blue_proj_max or 6))
+        elseif atk.mode == "blue" and plan and not blue_only then
+            atk.skip_blue = spacing.skip(cur, e, r - pr, math.min(br, 100 - pr))
+        end
         -- 只记必杀技（动作号 900 以上；普通技是 6xx、7xx）：放完飞行道具再出普通技时，打到我的还是算在那个飞行道具头上
         if not throw and cur.opp >= 900 then shot_src = { char = char, id = cur.opp, dist = cur.dist, t0 = tick } end
     elseif atk and atk.tail then
@@ -1682,7 +2475,8 @@ local function frame_end()
         atk = { tail = true, first_id = 0, dist = cur.dist, my_actions = {}, hits = 0 }
     end
     if not atk then
-        if keep_dist and cur.dist > keep_dist and is_free(cur.me) then next_bits = 4 end   -- 往前走
+        if cur.armor_left then next_bits = BACK | DOWN return end
+        if keep_dist and cur.dist > keep_dist and can_act(cur) then next_bits = 4 end   -- 往前走
         local gap = pend_gap()
         if neutral and gap > PROJ_NEAR then neu_step(cur, was, gap <= 45) end      -- 飞行道具还远：45 帧以上够出一招，不够就只走
         return
@@ -1707,7 +2501,17 @@ local function frame_end()
     end
 
     -- 这一帧新打到我一下。受击、防御的计时器变大；精防时这两个都不变，只有我方停顿从 0 变成 1。
-    local touched = hurt or cur.grd > was.grd or cur.my_stop > was.my_stop
+    local received = hurt or cur.grd > was.grd or (cur.me >= 483 and cur.me <= 489)
+    local touched = hurt or cur.grd > was.grd or (cur.my_stop > was.my_stop and not cur.absorbed)
+    if touched and not atk.tail and #atk.contacts > 0 then
+        -- 一击可能分几帧更新体力、硬直和停顿，不能反复数。只采新的独立接触。
+        -- 隆 OD 波第二段在第一段停顿结束时接上，停顿 1→8，防御硬直却从 14 降到 11。
+        local reblock = cur.grd > 0 and cur.my_stop > was.my_stop and now - atk.contacts[#atk.contacts] >= 2
+        if now <= atk.contacts[#atk.contacts] or (was.my_stop > 0 and cur.my_stop <= was.my_stop)
+            or (not reblock and not hurt and cur.grd <= was.grd and (cur.me < 480 or cur.me > 489)) then
+            touched = false
+        end
+    end
     if touched then
         atk.hits = atk.hits + 1
         -- 每一下的结果：H 被打中，P 精防，B 蓝防，G 普通防御
@@ -1719,11 +2523,7 @@ local function frame_end()
         atk.each = (atk.each or "") .. r
         if not atk.tail then
             atk.contacts[#atk.contacts + 1] = now
-            if atk.hits == 2 and not atk.multi then                -- 一招打到我两次：多段
-                atk.multi = true
-                entry_of(atk.char, atk.id, true).multi = true
-                json.dump_file(DIR .. "parry_table.json", learned)
-            end
+            if atk.hits == 2 then atk.multi = true end
         end
     end
     if atk.tail then
@@ -1731,7 +2531,8 @@ local function frame_end()
         if atk.hits > 0 and not atk.learned then
             atk.learned = true
             local ok, g = pcall(strike_guard, param)
-            if ok and not g and shot_src and not shot_src.done and tick - shot_src.t0 <= 420 then
+            if ok and not g and received and shot_src and not shot_src.done and tick - shot_src.t0 <= 420
+                and not frozen and cur.opp_stop == 0 and cur.my_stop > was.my_stop then
                 shot_src.done = true
                 add_shot(shot_src.char, shot_src.id, shot_src.dist, tick - shot_src.t0)
             end
@@ -1750,13 +2551,14 @@ local function frame_end()
     -- 记下这一招的段位（打击框出现时）和实际打到我的帧（只记第一次）
     if not atk.guard_seen and not atk.gone then
         local ok, g = pcall(strike_guard, param)
+        if not ok then atk.box_error = true end
         if ok and g then
             atk.guard_seen = g
             entry_of(atk.char, atk.id, true).guard = g
             json.dump_file(DIR .. "parry_table.json", learned)
         end
     end
-    if not atk.contact_at and (hurt or cur.grd > was.grd or cur.my_stop > was.my_stop or cur.opp_stop > was.opp_stop) then
+    if not atk.contact_at and not cur.absorbed and (touched or cur.opp_stop > was.opp_stop) then
         atk.contact_at = now
         -- 480..489 是斗气防御的各个动作；防御硬直的计时器在斗气防御成功时也会涨，所以先看动作
         if cur.me >= 480 and cur.me <= 489 then atk.outcome = "parry:" .. cur.me
@@ -1767,17 +2569,18 @@ local function frame_end()
             e.contact = now
             json.dump_file(DIR .. "parry_table.json", learned)
         end
-        -- 打到我的时候对手身上没有打击框：飞行道具。记一个（距离, 帧）样本
         if shot_src and shot_src.t0 == atk.t0 then shot_src.done = true end
-        if atk.proj or (not atk.guard_seen and atk.hits > 0) then
-            atk.proj = true
+        -- 对方同时停顿、出现打击框、或精防暗停，均不能作为飞行道具证据。
+        if atk.first_id >= 900 and not atk.guard_seen and not atk.box_error and received and not frozen
+            and cur.opp_stop == 0 and cur.my_stop > was.my_stop then
             add_shot(atk.char, atk.first_id, atk.dist, tick - atk.t0)
-        elseif not e.reach or atk.dist > e.reach then
+        elseif not atk.proj and (not e.reach or atk.dist > e.reach) then
             e.reach = atk.dist                     -- 打击招：记下出招时离多远还能打到我
             json.dump_file(DIR .. "parry_table.json", learned)
         end
         -- 精防后抢招：单段的打击招，而且起手招够得到。飞行道具不抢；多段招在下面，等每一下都精防完
-        if combo_cfg and PERFECT[cur.me] and atk.guard_seen and not atk.multi and not atk.proj and cur.dist <= combo_cfg.range then
+        if combo_cfg and PERFECT[cur.me] and atk.guard_seen and not atk.multi and not e.multi_candidate and not e.interrupted
+            and not atk.proj and cur.dist <= combo_cfg.range then
             combo = { t = 0, actions = {}, hits = 0, char = atk.char, id = atk.id, land = e.land }
             finish()
             combo_step(cur, cur)
@@ -1802,16 +2605,16 @@ local function frame_end()
         return
     end
 
-    local how = neutral and #pends == 0 and opening(cur, now, threat)
+    local how = neutral and not cur.armor_left and #pends == 0 and opening(cur, now, threat)
     -- 波的起手（豪鬼 903）没有判定，看着像空档，其实几帧后就变成波：来得及打断才打，不然准备防
     local shot = how == "free" and entry_of(atk.char, cur.opp, false)
     if shot and shot.shot and cur.frame < shot.shot then
-        local left = shot.shot - cur.frame - 1
+        local left = shot.shot - cur.frame - 1 - LAG
         if left > 0 and neu_attack(cur, left, nil, true) then finish() return end
         how = nil
     end
     if how then
-        local left = cur.opp_margin - cur.frame - 1                      -- 对手收招还剩几帧：够打就直接打
+        local left = cur.opp_margin - cur.frame - 1 - LAG                -- 对手收招还剩几帧：够打就直接打
         if how == "free" and cur.opp >= attack_min and left > 0 and not cur.opp_air and neu_attack(cur, left) then
             finish()
             return
@@ -1821,14 +2624,19 @@ local function frame_end()
     end
 
     -- 下一帧要不要按
-    if cur.dist > range and not threat and not (atk.proj and atk.plan) then return end
+    if cur.dist > range and not threat and not cur.armor_left and not (atk.proj and atk.plan) then return end
     -- 下一下是第几帧：plan 里还没打到、也还没过去的第一个
     local last = atk.contacts[#atk.contacts] or -1
     local target = nil
+    -- 现在按的键要到 now + 1 + LAG 才生效：按那时候算，中间会打到的那几下当作已经打到了
+    local at = now + LAG
+    if LAG > 0 then
+        for _, h in ipairs(atk.plan or {}) do if h <= at and h > last then last = h end end
+    end
     -- 离上一下不到 3 帧的那一下不去卡：来不及让游戏处理到松开，按了也只是蓝防。这段时间只拉防
     -- （实测春丽 1215：我方不在防御硬直里时，紧跟着的那一下有时根本碰不到我）。
     for _, h in ipairs(atk.plan or {}) do
-        if h > last and h > now and (last < 0 or h - last >= 3) then target = h break end
+        if h > last and h > at and (last < 0 or h - last >= 3) then target = h break end
     end
     local press
     if cur.burn or (atk.mode == "guard" and not blue_only) then
@@ -1838,7 +2646,17 @@ local function frame_end()
     elseif atk.mode == "blue" then
         -- 蓝防：快打到了才按，最后一下打到就松开。不知道第几帧打到、或者没打到，就不按（空按收招很长，会被投）
         local p = atk.plan
-        press = p ~= nil and now + 1 >= p[1] - BLUE_LEAD and #atk.contacts < #p and now <= p[#p] + 2
+        press = p ~= nil and (atk.blue_tick == tick - 1 or at + 1 >= p[1] - (atk.wave_lead or BLUE_LEAD))
+            and #atk.contacts < #p and now <= p[#p] + 2
+        if atk.skip_blue and (cur.dist < atk.dist or cur.opp_air or #pends > 0) then atk.skip_blue = nil end
+        if press and atk.skip_blue then
+            atk.spacing_streak, press = atk.skip_blue, false
+        end
+        if press then
+            local earliest = p[1]
+            if not atk.proj and atk.main > 0 then earliest = math.min(earliest, atk.main) end
+            press = neu.blue(cur, atk, earliest - at - 1)
+        end
     elseif not atk.plan then
         press = false                              -- 不知道第几帧打到：只拉防
     elseif target then
@@ -1847,13 +2665,15 @@ local function frame_end()
         -- 所以离上一下不到 4 帧时改用 lead_next（默认 0 = 打到的那一帧才按），否则游戏当成一直按着，只出蓝防
         -- （实测 2026-12-13：春丽 1215 间隔 3 帧，提前 1 帧按，后面全是蓝防）。
         local l = lead
-        if #atk.contacts > 0 and target - last < 4 then l = lead_next end
+        if last >= 0 and target - last < 4 then l = lead_next end
         press = now + 1 >= target - l
     elseif #atk.contacts > 0 and (atk.multi or atk.proj) then
         press = false                              -- 多段招里没有可卡的下一下、飞行道具已经防住：松开，只拉防
     else
         press = atk.press_at ~= nil                -- 记过的那一下过了还没打到：按过斗气防御就按到这招结束，否则继续拉防
     end
+    -- 对手迸放、已经定好怎么应对：别按斗气防御，不然定好的那一下（反迸等）出不来，只出蓝防
+    if atk.id == IMPACT and impact and not impact.done and impact.opt ~= "guard" then press = false end
     -- 方向。精防要按对高度：下段按后下，其余按后。按错高度只出蓝防
     -- （实测：站着防下段 640 -> 485 蓝防；蹲着防站蹲都能防的 608 / 667 / 617 -> 483 蓝防；按对了才是 486 / 487 / 488）。
     -- 所以不知道段位时：只拉防就按后下（地面招里下段防不住才挨打），要按斗气防御就按后（最坏是蓝防）。
@@ -1873,24 +2693,61 @@ local function frame_end()
     atk.bits = next_bits
 end
 
+-- 把要按的键交给 tools/pad_send.py。对打期间，只有心跳正常时才发送按键。
+local pad_file = io.open(DIR .. "pad_out.txt", "wb")
+local sent, pad = {}, { want = 0, mine = 0, other = 0 }
+local pad_timer, checked_tick
+local function pad_write(bits)
+    local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
+    local info = infos:get_element(my_slot)
+    local ok = f_game:get_data(nil):get_field("fight_st") == 4 and os.time() - last_alive <= ALIVE_SECONDS
+    if not ok then bits = 0 end
+    if info:get_field("InputSide") == 0 then         -- 我方在左侧：前 = 屏幕右（原始输入的 8）
+        bits = (bits & ~12) | ((bits & 4) << 1) | ((bits & 8) >> 1)
+    end
+    sent[tick], sent[tick - 10] = bits, nil
+    pad_file:seek("set", 0)
+    pad_file:write(string.format("%08d %04d %d %08d\n", tick, bits, ok and 1 or 0, tick))
+    pad_file:flush()
+end
+
 return {
     hooks = {
         ["app.BattleFlow::UpdateFrameEnd"] = { post = function(retval)
+            -- 网络回滚会在一次渲染内重算几帧，已经交给手柄的输入无法撤回。
+            -- 只在逻辑时间超过已处理帧时推进连段、蓄力、学习和按键队列。
+            local game = f_game:get_data(nil)
+            local t = game:get_field("stage_timer")
+            if game:get_field("fight_st") ~= 4 or t == 0 then
+                pad_timer = nil
+            elseif pad_timer and t <= pad_timer and pad_timer - t <= 15 then
+                return
+            else
+                pad_timer = t
+            end
             local was = prev
             frame_end()
             if was and tune.rev_wake then rev_step(prev, was) end
-            if pend_bits and input_mask == 15 then next_bits = pend_bits end   -- 拆投、连招时不抢
-        end },
-        ["app.FBattleInput::confirmBattleInput"] = { post = function(retval)
-            if not next_bits or os.time() - last_alive > ALIVE_SECONDS then return end
-            local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
-            local info = infos:get_element(my_slot)
-            local bits = next_bits
-            if info:get_field("InputSide") == 0 then     -- 我方在左侧：前 = 屏幕右（原始输入的 8）
-                bits = (bits & ~12) | ((bits & 4) << 1) | ((bits & 8) >> 1)
+            if input_mask == 15 then
+                if pend_bits then next_bits = pend_bits
+                elseif #pends > 0 and not next_bits and pend_gap() <= PROJ_NEAR then next_bits = BACK | DOWN end
             end
-            -- 平时方向由这里决定，攻击键是在你手上按的基础上加；连招时全部由这里决定
-            info:call("set_InputNew32", (info:call("get_InputNew32") & ~input_mask) | bits)
+            pad_write(next_bits or 0)
+        end },
+        -- 只读：看手柄的键有没有到我方这一边（虚拟手柄可能被分给了对手，或者游戏不在前台）
+        ["app.FBattleInput::confirmBattleInput"] = { post = function(retval)
+            if checked_tick == tick then return end
+            checked_tick = tick
+            local want = sent[tick - LAG]
+            if not want or want == 0 or want == sent[tick - LAG - 1] then return end
+            local infos = f_input:get_data(nil):get_field("StorageData"):get_field("Info")
+            pad.want = pad.want + 1
+            if infos:get_element(my_slot):call("get_InputNew32") & 1023 == want then pad.mine = pad.mine + 1
+            elseif infos:get_element(opp_slot):call("get_InputNew32") & 1023 == want then pad.other = pad.other + 1 end
+            if pad.want == 20 then                   -- 最近 20 次换键
+                json.dump_file(DIR .. "pad_status.json", pad)
+                pad = { want = 0, mine = 0, other = 0 }
+            end
         end },
     },
     on_frame = function()
@@ -1900,5 +2757,5 @@ return {
         if a and a.t then last_alive = a.t end
         if os.time() - last_alive > ALIVE_SECONDS then combo = nil end
     end,
-    on_unload = function() log:close() combo_log:close() end,
+    on_unload = function() log:close() combo_log:close() pad_file:close() end,
 }

@@ -4,13 +4,13 @@
 
 脚本直接读游戏内存里的帧数据，按概率决策树出招，没有用到神经网络。每一步怎么选，见 [出招策略与决策树](docs/STRATEGY.md)。
 
-> **适用于离线训练和本地对战。** 脚本自身不检查玩家的联网状态。官方 [REFramework](https://www.nexusmods.com/streetfighter6/mods/73) 在检测到在线对局时会禁用 Lua 脚本。
+> **适用于对战。**
 
 ## 需要什么
 
 - Windows、Steam 版《街头霸王 6》
 - [REFramework](https://github.com/praydog/REFramework)：让游戏能运行 Lua 脚本
-- Python 3（在 3.12 上测试过），`tools/parry.py` 不需要装任何第三方库
+- Python 3（在 3.12 上测试过）和 `vgamepad`：脚本用虚拟 Xbox 手柄按键，不改游戏内存。安装 `vgamepad` 时会一起装 ViGEmBus 驱动
 - 脚本操控的一方必须选**本田**，操作类型选**经典**。脚本不会检查角色，选错了会乱按。对手可以是任何角色
 
 ## 安装（只做一次）
@@ -22,6 +22,7 @@
    ```powershell
    git clone https://github.com/incisors/StreetFighter6-AI.git
    cd StreetFighter6-AI
+   python -m pip install vgamepad
    $game = "C:\Program Files (x86)\Steam\steamapps\common\Street Fighter 6"
    New-Item -ItemType Directory -Force "$game\reframework\autorun" | Out-Null
    Copy-Item lua\sf6ai_dev.lua "$game\reframework\autorun\"
@@ -55,12 +56,12 @@
    python -X utf8 tools\parry.py
    ```
 
-4. 看到"开始工作（Ctrl+C 退出）"后回到游戏，1P 就会自己打。终端会逐条打印它做了什么、结果如何。
+4. 看到"开始工作（Ctrl+C 退出）"后回到游戏，1P 就会自己打。终端会逐条打印它做了什么、结果如何。**游戏窗口要一直在前台**：切到别的窗口时游戏不读手柄，脚本也会松开所有键。
 5. 打完在终端按 **Ctrl+C** 停止。
 
 ### 自己和脚本打
 
-步骤一样，只是 2P 由你用手柄或键盘控制。在训练模式里把木桩改成由玩家控制，或者直接用本地对战。
+步骤一样，只是 2P 由你用手柄或键盘控制。在训练模式里把木桩改成由玩家控制，或者直接用本地对战。虚拟手柄要分到 1P：如果你的手柄占着 1P，终端会提示虚拟手柄被分给了 2P，这时在游戏里把两个手柄换一下。
 
 ### 常用命令
 
@@ -83,7 +84,9 @@ tools/parry.py  ← 入口：读配置、加载模块、发心跳、打印日志
       │
 lua/sf6ai_dev.lua（游戏里的加载器）
       │
-lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 下一帧写入按键
+lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → pad_out.txt
+      │
+tools/pad_send.py ── 读到新的一帧就用虚拟手柄按键 → 游戏（固定晚 2 帧）
 ```
 
 **入口**
@@ -91,9 +94,10 @@ lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 
 - 游戏内的决策入口是 `lua/dev/parry.lua` 的 `frame_end()`，挂在 `app.BattleFlow::UpdateFrameEnd` 上，每个逻辑帧运行一次。
 
 **出口**
-- 按键只从一个地方写进游戏：`app.FBattleInput::confirmBattleInput` 之后的 `set_InputNew32`，而且只写选中的那一方。
+- 按键只从虚拟手柄发出（`tools/pad_send.py`），主程序不写游戏内存。
+- 从决定到游戏读到比"下一帧"固定晚 2 帧，`parry.lua` 里所有卡点都按 `LAG` 提前决定。
 - 正常停止：Ctrl+C，会自动卸载游戏内的模块。
-- 意外停止：关掉终端或 Python 崩溃后，游戏内的模块 3 秒收不到心跳就不再按键。
+- 意外停止：关掉终端或 Python 崩溃后，虚拟手柄随进程断开，不会有键一直按着。
 
 **运行时产生的文件**在 `<游戏目录>\reframework\data\sf6ai\dev\`：
 
@@ -122,7 +126,7 @@ lua/dev/parry.lua ── 每个逻辑帧：读状态 → frame_end() 决策 → 
 
 | 文件 | 内容 | 主程序用吗 |
 |---|---|---|
-| [`parry_table.json`](data/parry_table.json) | 学到的对手招式表：15 个角色、451 招，按"角色 ID → 动作 ID"存。是某一时刻的快照，不会自动更新 | 复制进游戏目录后才用（安装第 5 步） |
+| [`parry_table.json`](data/parry_table.json) | 学到的对手招式表覆盖 15 个角色、449 招，按“角色 ID → 动作 ID”存。是某一时刻的快照，不会自动更新 | 复制进游戏目录后才用（安装第 5 步） |
 | [`moves_candidates.json`](data/moves_candidates.json) | 从 4 份回放录像里整理的本田出招片段：逐帧按键、距离、伤害 | 不用，供参考 |
 | [`moves_verified.json`](data/moves_verified.json) | 上面的片段在训练模式里重放验证的结果 | 不用，供参考 |
 
@@ -152,11 +156,12 @@ python -X utf8 -m unittest discover -s tests
 | 路径 | 内容 |
 |---|---|
 | `tools/parry.py`、`lua/dev/parry.lua` | 主程序：命令行部分和游戏内部分 |
+| `tools/pad_send.py` | 主程序的按键输出：虚拟手柄 |
 | `lua/sf6ai_dev.lua` | 游戏内的热加载器 |
 | `lua/sf6ai_recorder.lua` | 可选的逐帧记录器，把对局存成 CSV。主程序不依赖它 |
 | `data/` | 概率和连招配置 |
 | `docs/STRATEGY.md` | 出招策略与决策树 |
-| `tools/`、`lua/` 里的其他文件 | 开发时用的探测、测量和录制工具，用法写在各文件开头 |
+| `tools/`、`lua/` 里的其他文件 | 开发时用的探测、测量和录制工具（其中几个会直接写游戏输入），用法写在各文件开头 |
 | `RL_README.md`、`ARCHITECTURE.md`、`WORKFLOW.md`、`rl_*.py`、`train.py`、`yolo_state.py` 等 | 早期的"看屏幕 + 强化学习"原型，和现在的主程序无关 |
 
 许可证见 [LICENSE](LICENSE)。
